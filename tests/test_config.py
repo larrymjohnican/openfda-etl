@@ -33,5 +33,8 @@ def test_bad_names_are_rejected(catalog, prefix):
         Names(catalog, prefix)
 
 
-def test_prod_names_are_valid():
-    assert PROD.schema("bronze").endswith("bronze")
+def test_prod_uses_workspace_catalog_because_create_catalog_is_refused():
+    # The Task 1 probe: CREATE CATALOG is refused on Free Edition (no storage root),
+    # so prod lives in the workspace catalog behind an openfda_ prefix.
+    assert PROD == Names("workspace", "openfda_")
+    assert PROD.schema("bronze") == "workspace.openfda_bronze"
