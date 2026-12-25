@@ -1,6 +1,10 @@
 """Shared by every job entry script: read the job parameters, build the names."""
 import argparse
+import logging
+import os
+import re
 import sys
+import traceback
 
 from lakehouse.config import Names
 
@@ -41,3 +45,84 @@ def exit_if_failed(code: int) -> None:
 def names_from_args(args: argparse.Namespace) -> Names:
     """The catalog and prefix the job was started with, as a Names."""
     return Names(args.catalog, args.schema_prefix)
+
+
+# ---- keeping the openFDA key out of output -------------------------------------
+#
+# requests puts the whole URL, including ?api_key=..., into the text of its errors,
+# and pipeline.ingest (which may not be edited) logs that text on every retry. So the
+# key is hidden here: in log records, and in any error a job prints.
+
+# The key loaded by use_api_key, remembered so run_entry can hide it in a traceback.
+_api_key = ""
+_API_KEY_IN_URL = re.compile(r"(api_key=)[^&\s\"']+")
+
+
+def redact(text: str, secret: str) -> str:
+    """Replace the secret, and any api_key=... query value, with ***."""
+    if secret:
+        text = text.replace(secret, "***")
+    return _API_KEY_IN_URL.sub(r"\1***", text)
+
+
+class RedactingFilter(logging.Filter):
+    """A log filter that hides the secret in a record's message and traceback."""
+
+    def __init__(self, secret: str):
+        super().__init__()
+        self.secret = secret
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Fill in the %s arguments first, so the key cannot hide inside them.
+        record.msg = redact(record.getMessage(), self.secret)
+        record.args = None
+        if record.exc_info:
+            # The traceback is formatted later from exc_info; format it now, hidden.
+            formatted = logging.Formatter().formatException(record.exc_info)
+            record.exc_text = redact(formatted, self.secret)
+            record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = redact(record.exc_text, self.secret)
+        return True
+
+
+def use_api_key(key: str) -> None:
+    """Make the key available to pipeline.ingest and hide it from all log output.
+
+    pipeline.ingest reads the key from the OPENFDA_API_KEY environment variable.
+    The filter goes on every handler of the root logger, creating one if there is
+    none yet, because a filter on a logger does not cover its children's records.
+    """
+    global _api_key
+    _api_key = key
+    os.environ["OPENFDA_API_KEY"] = key
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(level=logging.WARNING)
+    for handler in root.handlers:
+        handler.addFilter(RedactingFilter(key))
+
+
+def load_api_key() -> None:
+    """Read secret openfda/api_key from Databricks and call use_api_key with it."""
+    # dbutils exists only on Databricks, so import it here, never at the top.
+    from databricks.sdk.runtime import dbutils
+
+    key = dbutils.secrets.get("openfda", "api_key")
+    if not key:
+        raise RuntimeError("secret openfda/api_key is empty")
+    use_api_key(key)
+
+
+def run_entry(main, argv: list[str]) -> None:
+    """Run a job's main(argv); report an error with the key hidden, then exit 1.
+
+    main returns 0 or None for success, or a non-zero exit code. Every entry script
+    runs through here, so an error can never print the key in its traceback.
+    """
+    try:
+        code = main(argv)
+    except Exception:  # noqa: BLE001  any error must be printed hidden, then fail the task
+        print(redact(traceback.format_exc(), _api_key), file=sys.stderr, flush=True)
+        sys.exit(1)
+    exit_if_failed(code or 0)
