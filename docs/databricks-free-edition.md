@@ -36,6 +36,23 @@ That would allow `Names("openfda", "")` later. It is not needed, so it was not t
 
 Read-only check afterwards: `python -m lakehouse.dbsql --scalar "SELECT count(*) FROM workspace.crew_t1_bronze.probe_events"` printed `2`.
 
+## Job environment
+
+All three jobs pin the same four packages: `requests==2.32.3`, `tenacity==9.0.0`,
+`python-dotenv==1.2.4`, `ijson==3.6.0`. These are the versions serverless environment
+version 4 resolved when the dependencies were unpinned, and a probe run with them pinned
+passed, and printed the same versions in its `dependencies` finding. A test checks that the
+three job files list identical exact pins.
+
+## The openFDA key and logs
+
+`requests` puts the full URL, including `?api_key=...`, into its error text, and
+`pipeline.ingest` logs that text on every retry. `pipeline/` may not be edited, so
+`lakehouse/jobs/common.py` hides the key instead: `use_api_key` sets the environment
+variable and puts a `RedactingFilter` on every root log handler, and `run_entry` prints any
+job error through `redact`. A test makes the request fail with a sentinel key (403 and a
+retried 503) and checks that stdout, stderr and the logs never show it.
+
 ## Timings
 
 | Step | Time |
@@ -79,6 +96,7 @@ Git folder: `/Users/<login>/openfda-etl`, created with
    checks this by starting scripts the same way.
 2. **`sys.exit(0)` fails a task.** Under that `exec()` wrapper, `SystemExit: 0` is
    reported as a failed task. Scripts call `exit_if_failed(code)` from
-   `lakehouse/jobs/common.py`, which exits only when the code is not 0.
+   `lakehouse/jobs/common.py`, which exits only when the code is not 0. Entry scripts
+   run through `run_entry` in the same file.
 3. **`CREATE CATALOG` is refused** (above), so prod is `workspace` plus `openfda_`.
 4. **The sync rule** needed the gitignore-style form shown under "Workspace facts".
