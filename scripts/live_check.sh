@@ -15,6 +15,8 @@ set -euo pipefail
 
 PROFILE="${DATABRICKS_CONFIG_PROFILE:-openfda}"
 CATALOG="workspace"
+# Job parameters a run may set. catalog and schema_prefix are deliberately missing.
+ALLOWED_PARAMS="start_date end_date quarter parts force coverage_start coverage_end min_reports max_days_per_run"
 
 usage() {
   echo "usage: live_check.sh validate <dev|prod> [bundle args]" >&2
@@ -79,11 +81,21 @@ case "$command" in
     require_deploy_prefix "$prefix"
     [[ "$job_key" =~ ^[a-z_]+$ ]] || usage
     shift 2
-    # Job parameters come as name=value words; bundle run wants one comma-separated list.
+    # Job parameters come as name=value words. Only the names in ALLOWED_PARAMS may be
+    # set: catalog and schema_prefix belong to the deployment, so a run can never be
+    # pointed at another prefix or catalog (such as the prod schemas).
+    # bundle run wants one comma-separated list read as CSV, so each pair is wrapped in
+    # quotes (with inner quotes doubled). That keeps a value like parts=3,18 whole.
     params=""
     for pair in "$@"; do
       [[ "$pair" == *=* ]] || { echo "parameter '$pair' is not name=value" >&2; exit 2; }
-      params="${params:+$params,}$pair"
+      name="${pair%%=*}"
+      if [[ " $ALLOWED_PARAMS " != *" $name "* ]]; then
+        echo "parameter '$name' may not be set by a run (allowed: $ALLOWED_PARAMS)" >&2
+        exit 2
+      fi
+      escaped="${pair//\"/\"\"}"
+      params="${params:+$params,}\"$escaped\""
     done
     export_committed_tree
     run_args=(bundle run "$job_key" -t dev --var "schema_prefix=$prefix" --profile "$PROFILE")
@@ -97,6 +109,7 @@ case "$command" in
   reset)
     prefix="${1:-}"
     require_reset_prefix "$prefix"
+    export_committed_tree
     for layer in bronze silver gold; do
       schema="${CATALOG}.${prefix}${layer}"
       if output="$(databricks schemas delete "$schema" --force --profile "$PROFILE" 2>&1)"; then
