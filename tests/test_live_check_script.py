@@ -1,6 +1,8 @@
 """live_check.sh must refuse prefixes it may not touch before it calls Databricks.
 
-These cases all fail at the prefix check, so no test here reaches the network.
+Every test runs the script with a fake `databricks` first on PATH (the fake_cli fixture),
+never the real CLI. If a guard in the script ever regresses, the test fails by finding a
+call in the fake's log; it cannot delete or deploy anything.
 """
 import csv
 import os
@@ -10,12 +12,6 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "live_check.sh"
-
-
-def run_script(*args):
-    return subprocess.run(
-        ["bash", str(SCRIPT), *args], capture_output=True, text=True, check=False, timeout=30
-    )
 
 
 def test_script_is_executable():
@@ -37,10 +33,11 @@ def test_script_is_executable():
         ["reset", "crew_t_"],
     ],
 )
-def test_bad_prefix_is_refused(command):
-    result = run_script(*command)
+def test_bad_prefix_is_refused(fake_cli, command):
+    result = fake_cli(*command)
     assert result.returncode != 0
     assert "prefix" in result.stderr.lower()
+    assert fake_cli.calls() == []  # refused before any Databricks call
 
 
 @pytest.fixture
@@ -137,13 +134,22 @@ def test_reset_runs_in_an_export_of_head_not_the_callers_folder(fake_cli, tmp_pa
         assert "has_bundle=yes" in line
 
 
-def test_unknown_command_is_refused():
-    result = run_script("destroy", "crew_t1_")
+def test_unknown_command_is_refused(fake_cli):
+    result = fake_cli("destroy", "crew_t1_")
     assert result.returncode != 0
     assert "usage" in result.stderr.lower()
+    assert fake_cli.calls() == []
 
 
-def test_validate_refuses_unknown_target():
-    result = run_script("validate", "staging")
+def test_validate_refuses_unknown_target(fake_cli):
+    result = fake_cli("validate", "staging")
     assert result.returncode != 0
     assert "usage" in result.stderr.lower() or "target" in result.stderr.lower()
+    assert fake_cli.calls() == []
+
+
+def test_deploy_only_ever_targets_dev(fake_cli):
+    assert fake_cli("deploy", "crew_t1_").returncode == 0
+    calls = fake_cli.calls()
+    assert calls[calls.index("ARG -t") + 1] == "ARG dev"
+    assert "ARG prod" not in calls
