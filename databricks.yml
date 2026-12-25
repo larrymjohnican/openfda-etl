@@ -1,0 +1,74 @@
+# Bundle for the openFDA lakehouse jobs. No profile and no host here: locally pass
+# --profile openfda, in CI the DATABRICKS_HOST and DATABRICKS_TOKEN variables apply.
+bundle:
+  name: openfda
+
+include:
+  - resources/*.yml
+
+# Upload only the code the jobs import. Without "exclude: *" the whole repo
+# (tests, Airflow, .env files) would be synced.
+sync:
+  exclude:
+    - "*"
+  include:
+    - lakehouse/**
+    - pipeline/**
+
+variables:
+  catalog:
+    description: Unity Catalog catalog that holds the schemas
+    default: workspace
+  schema_prefix:
+    description: Put in front of bronze, silver and gold, so deployments never share tables
+    default: dev_
+  warehouse_id:
+    description: SQL warehouse, found by name (used by the dashboard later)
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  coverage_start:
+    description: First date the quality checks expect data for
+    default: "2026-07-01"
+  coverage_end:
+    description: Last date the quality checks expect data for
+    default: "2026-09-30"
+  min_reports:
+    description: Fewest reports a drug needs to appear in the serious-outcome gold tables
+    default: "100"
+  max_days_per_run:
+    description: Most days one daily run will fetch from the API
+    default: "14"
+  daily_schedule:
+    description: PAUSED or UNPAUSED, the daily job's schedule
+    default: PAUSED
+
+targets:
+  # Larry's own experiments, and the base for crew live checks (--var schema_prefix=...).
+  # Each prefix gets its own root path, so one deploy never replaces another's jobs.
+  dev:
+    default: true
+    mode: development
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}/${var.schema_prefix}
+    variables:
+      catalog: workspace
+      schema_prefix: dev_
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: workspace
+      schema_prefix: openfda_
+    # Failure email goes to whoever deploys, in prod only, so test runs never email Larry.
+    resources:
+      jobs:
+        openfda_daily:
+          email_notifications:
+            on_failure:
+              - ${workspace.current_user.userName}
+        openfda_backfill:
+          email_notifications:
+            on_failure:
+              - ${workspace.current_user.userName}

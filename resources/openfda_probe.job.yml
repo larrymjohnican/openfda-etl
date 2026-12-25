@@ -1,0 +1,37 @@
+# Platform probe: setup -> probe. Proves what Free Edition allows (see
+# docs/databricks-free-edition.md). The probe task fails unless every finding passes.
+resources:
+  jobs:
+    openfda_probe:
+      name: ${var.schema_prefix}openfda_probe
+      max_concurrent_runs: 1
+
+      parameters:
+        - { name: catalog, default: "${var.catalog}" }
+        - { name: schema_prefix, default: "${var.schema_prefix}" }
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - requests
+              - tenacity
+              - python-dotenv
+              - ijson==3.6.0
+
+      tasks:
+        - task_key: setup
+          environment_key: default
+          spark_python_task:
+            python_file: ../lakehouse/jobs/setup.py
+            parameters: &probe_parameters
+              - --catalog={{job.parameters.catalog}}
+              - --schema_prefix={{job.parameters.schema_prefix}}
+
+        - task_key: probe
+          depends_on: [{ task_key: setup }]
+          environment_key: default
+          spark_python_task:
+            python_file: ../lakehouse/jobs/probe.py
+            parameters: *probe_parameters

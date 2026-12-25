@@ -1,0 +1,101 @@
+# Daily run: setup -> land_api -> bronze -> silver -> gold -> quality.
+# Never run at the same time as openfda_backfill in one environment: they share the
+# bronze checkpoint and silver's progress.
+resources:
+  jobs:
+    openfda_daily:
+      name: ${var.schema_prefix}openfda_daily
+      max_concurrent_runs: 1
+
+      schedule:
+        quartz_cron_expression: "0 0 7 * * ?"
+        timezone_id: America/New_York
+        pause_status: ${var.daily_schedule}
+
+      parameters:
+        - { name: catalog, default: "${var.catalog}" }
+        - { name: schema_prefix, default: "${var.schema_prefix}" }
+        - { name: start_date, default: "" }
+        - { name: end_date, default: "" }
+        - { name: quarter, default: "" }
+        - { name: parts, default: "" }
+        - { name: force, default: "" }
+        - { name: coverage_start, default: "${var.coverage_start}" }
+        - { name: coverage_end, default: "${var.coverage_end}" }
+        - { name: min_reports, default: "${var.min_reports}" }
+        - { name: max_days_per_run, default: "${var.max_days_per_run}" }
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - requests
+              - tenacity
+              - python-dotenv
+              - ijson==3.6.0
+
+      tasks:
+        - task_key: setup
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/setup.py
+            parameters: &job_parameters
+              - --catalog={{job.parameters.catalog}}
+              - --schema_prefix={{job.parameters.schema_prefix}}
+              - --start_date={{job.parameters.start_date}}
+              - --end_date={{job.parameters.end_date}}
+              - --quarter={{job.parameters.quarter}}
+              - --parts={{job.parameters.parts}}
+              - --force={{job.parameters.force}}
+              - --coverage_start={{job.parameters.coverage_start}}
+              - --coverage_end={{job.parameters.coverage_end}}
+              - --min_reports={{job.parameters.min_reports}}
+              - --max_days_per_run={{job.parameters.max_days_per_run}}
+
+        - task_key: land_api
+          depends_on: [{ task_key: setup }]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/land_api.py
+            parameters: *job_parameters
+
+        - task_key: bronze
+          depends_on: [{ task_key: land_api }]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/bronze.py
+            parameters: *job_parameters
+
+        - task_key: silver
+          depends_on: [{ task_key: bronze }]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/silver.py
+            parameters: *job_parameters
+
+        - task_key: gold
+          depends_on: [{ task_key: silver }]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/gold.py
+            parameters: *job_parameters
+
+        - task_key: quality
+          depends_on: [{ task_key: gold }]
+          environment_key: default
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          spark_python_task:
+            python_file: ../lakehouse/jobs/quality.py
+            parameters: *job_parameters
