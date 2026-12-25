@@ -19,7 +19,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from lakehouse.config import Names
-from lakehouse.jobs.common import names_from_args, parse_job_args
+from lakehouse.jobs.common import exit_if_failed, names_from_args, parse_job_args
 
 BULK_PART_URL = "https://download.open.fda.gov/drug/event/2026q3/drug-event-0018-of-0036.json.zip"
 
@@ -146,4 +146,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    exit_if_failed(main(sys.argv[1:]))

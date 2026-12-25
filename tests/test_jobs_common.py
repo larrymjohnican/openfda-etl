@@ -1,6 +1,8 @@
 """Job entry scripts get their parameters as --name=value strings from Databricks."""
+import pytest
+
 from lakehouse.config import Names
-from lakehouse.jobs.common import names_from_args, parse_job_args
+from lakehouse.jobs.common import exit_if_failed, names_from_args, parse_job_args
 
 OPTIONS = [
     "catalog",
@@ -38,3 +40,14 @@ def test_names_from_args_builds_names():
 def test_blank_prefix_means_no_prefix():
     args = parse_job_args(["--catalog", "openfda", "--schema_prefix", ""])
     assert names_from_args(args) == Names("openfda", "")
+
+
+def test_success_does_not_call_exit():
+    # Serverless runs scripts with exec(), and sys.exit(0) there counts as a failure.
+    assert exit_if_failed(0) is None
+
+
+def test_failure_exits_with_the_code():
+    with pytest.raises(SystemExit) as raised:
+        exit_if_failed(1)
+    assert raised.value.code == 1

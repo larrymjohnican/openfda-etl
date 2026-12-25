@@ -1,5 +1,6 @@
 """Shared by every job entry script: read the job parameters, build the names."""
 import argparse
+import sys
 
 from lakehouse.config import Names
 
@@ -25,6 +26,16 @@ def parse_job_args(argv: list[str]) -> argparse.Namespace:
     for option in _OPTIONS:
         parser.add_argument(f"--{option}", default="")
     return parser.parse_args(argv)
+
+
+def exit_if_failed(code: int) -> None:
+    """Exit with a non-zero code, and do nothing at all when the code is 0.
+
+    Serverless runs a script with exec(), and a sys.exit(0) there is reported as a
+    failed task ("SystemExit: 0"). So success must simply return.
+    """
+    if code:
+        sys.exit(code)
 
 
 def names_from_args(args: argparse.Namespace) -> Names:
