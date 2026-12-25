@@ -7,6 +7,8 @@ path. Adding the bundle root (two folders up) is how every entry script makes
 import sys
 from pathlib import Path
 
+import os
+print("DIAG argv", sys.argv, "cwd", os.getcwd(), "path", sys.path[:6], flush=True)
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pyspark.sql import SparkSession
