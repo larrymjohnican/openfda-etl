@@ -1,0 +1,40 @@
+"""Job entry scripts get their parameters as --name=value strings from Databricks."""
+from lakehouse.config import Names
+from lakehouse.jobs.common import names_from_args, parse_job_args
+
+OPTIONS = [
+    "catalog",
+    "schema_prefix",
+    "start_date",
+    "end_date",
+    "quarter",
+    "parts",
+    "force",
+    "coverage_start",
+    "coverage_end",
+    "min_reports",
+    "max_days_per_run",
+]
+
+
+def test_every_option_defaults_to_blank():
+    args = parse_job_args([])
+    for option in OPTIONS:
+        assert getattr(args, option) == ""
+
+
+def test_options_are_read_as_strings():
+    args = parse_job_args(["--catalog", "workspace", "--parts", "18", "--force=true"])
+    assert args.catalog == "workspace"
+    assert args.parts == "18"
+    assert args.force == "true"
+
+
+def test_names_from_args_builds_names():
+    args = parse_job_args(["--catalog", "workspace", "--schema_prefix", "crew_t1_"])
+    assert names_from_args(args) == Names("workspace", "crew_t1_")
+
+
+def test_blank_prefix_means_no_prefix():
+    args = parse_job_args(["--catalog", "openfda", "--schema_prefix", ""])
+    assert names_from_args(args) == Names("openfda", "")
