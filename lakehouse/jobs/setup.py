@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import os
-print("DIAG argv", sys.argv, "cwd", os.getcwd(), "path", sys.path[:6], flush=True)
+raise RuntimeError(f"DIAG argv={sys.argv} cwd={os.getcwd()} path={sys.path[:6]} g={[k for k in globals() if 'file' in k.lower()]}")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pyspark.sql import SparkSession
