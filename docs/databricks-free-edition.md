@@ -13,7 +13,7 @@ do not state. Each one is answered here.
 | Do bundle deploys work? | **Yes.** `databricks bundle deploy -t dev` creates the three jobs and uploads the code. | `scripts/live_check.sh deploy` |
 | Do personal access tokens work? | **Yes.** The `openfda` profile works, and `databricks tokens list` returns its token. Whether a second token for GitHub Actions can be made is left to Task 9. | CLI |
 | Do secret scopes work? | **Yes.** Secret `openfda`/`api_key` is readable inside a serverless job (only "present" is printed). | probe, finding `secret` |
-| Do job failure emails work? | **Not proven.** The prod target validates with `email_notifications.on_failure` set, but sending one needs a failing prod run, and crew checks never run prod. Task 9 or the captain's prod run should confirm it. | `live_check.sh validate prod` |
+| Do job failure emails work? | Failure emails: deferred to the captain's prod run (spec section 7, step O2); delivery unverified. The prod target validates with `email_notifications.on_failure` set, and offline tests check that only the two prod pipeline jobs have it. Sending one needs a failing prod run, and crew checks never run prod. | `live_check.sh validate prod`, `tests/test_bundle_config.py` |
 
 ## Catalog decision
 

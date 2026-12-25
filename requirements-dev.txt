@@ -5,3 +5,4 @@ pyspark==4.3.0                  # local Spark session for the lakehouse tests (n
 databricks-sql-connector==4.11.0  # lakehouse.dbsql: read-only queries on the SQL warehouse
 databricks-sdk==0.180.0         # profile auth for lakehouse.dbsql
 ijson==3.6.0                    # streams reports out of the bulk files
+pyyaml==6.0.5                   # tests read the bundle YAML offline
