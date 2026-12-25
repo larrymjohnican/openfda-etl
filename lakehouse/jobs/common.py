@@ -65,6 +65,11 @@ def redact(text: str, secret: str) -> str:
     return _API_KEY_IN_URL.sub(r"\1***", text)
 
 
+def redact_known(text: str) -> str:
+    """redact() with the key that use_api_key loaded, for text a job is about to print."""
+    return redact(text, _api_key)
+
+
 class RedactingFilter(logging.Filter):
     """A log filter that hides the secret in a record's message and traceback."""
 

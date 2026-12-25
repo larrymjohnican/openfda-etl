@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(sys.argv[0]).resolve().parents[2]))
 
 from pyspark.sql import SparkSession
 
-from lakehouse.jobs.common import names_from_args, parse_job_args
+from lakehouse.jobs.common import names_from_args, parse_job_args, run_entry
 from lakehouse.setup import run_setup
 
 
@@ -24,4 +24,4 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    run_entry(main, sys.argv[1:])
