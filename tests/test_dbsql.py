@@ -1,6 +1,7 @@
 """dbsql is read-only by design, so it can be allowed without a permission prompt."""
 import pytest
 
+from lakehouse import dbsql
 from lakehouse.dbsql import check_read_only, format_rows
 
 
@@ -42,6 +43,20 @@ def test_read_only_statements_pass(sql):
 def test_writes_and_multiple_statements_are_refused(sql):
     with pytest.raises(ValueError):
         check_read_only(sql)
+
+
+@pytest.mark.parametrize("sql", ["DROP SCHEMA workspace.crew_t1_bronze", "SELECT 1; DROP TABLE t"])
+def test_query_refuses_writes_before_touching_the_workspace(sql, monkeypatch):
+    # query() must call check_read_only first. Config and connect fail the test if reached,
+    # so removing the guard from query() makes this test fail, with no network involved.
+    def must_not_be_called(*args, **kwargs):
+        raise AssertionError("query() reached the workspace with a statement that writes")
+
+    monkeypatch.setattr("databricks.sdk.core.Config", must_not_be_called)
+    monkeypatch.setattr("databricks.sql.connect", must_not_be_called)
+    monkeypatch.setattr(dbsql, "_warehouse_id", must_not_be_called)
+    with pytest.raises(ValueError):
+        dbsql.query(sql)
 
 
 def test_a_write_word_inside_a_longer_word_is_not_a_write():

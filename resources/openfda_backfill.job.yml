@@ -24,9 +24,9 @@ resources:
           spec:
             environment_version: "4"
             dependencies:
-              - requests
-              - tenacity
-              - python-dotenv
+              - requests==2.32.3
+              - tenacity==9.0.0
+              - python-dotenv==1.2.4
               - ijson==3.6.0
 
       tasks:
