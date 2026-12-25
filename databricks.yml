@@ -10,10 +10,9 @@ include:
 # (tests, Airflow, .env files) would be synced.
 sync:
   exclude:
-    - "*"
-  include:
-    - lakehouse/**
-    - pipeline/**
+    - /*
+    - "!/lakehouse/"
+    - "!/pipeline/"
 
 variables:
   catalog:
