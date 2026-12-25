@@ -1,15 +1,15 @@
 """Job task setup: create the schemas, volumes and tables if they are missing.
 
-Entry scripts run as plain files, so Python puts only this file's folder on its
-path. Adding the bundle root (two folders up) is how every entry script makes
-`lakehouse` and `pipeline` importable, on serverless and on a laptop alike.
+Entry scripts run as plain files, so Python does not put the bundle root on its
+path. Serverless runs a script with exec(), which leaves `__file__` undefined but
+sets sys.argv[0] to the script's full path. Adding the bundle root (two folders up
+from that path) is how every entry script makes `lakehouse` and `pipeline`
+importable, on serverless and on a laptop alike.
 """
 import sys
 from pathlib import Path
 
-import os
-raise RuntimeError(f"DIAG argv={sys.argv} cwd={os.getcwd()} path={sys.path[:6]} g={[k for k in globals() if 'file' in k.lower()]}")
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(sys.argv[0]).resolve().parents[2]))
 
 from pyspark.sql import SparkSession
 

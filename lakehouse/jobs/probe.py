@@ -11,7 +11,8 @@ import time
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Same one way as setup.py: serverless has no __file__, but sys.argv[0] is the script path.
+sys.path.insert(0, str(Path(sys.argv[0]).resolve().parents[2]))
 
 import requests
 from pyspark.sql import SparkSession
