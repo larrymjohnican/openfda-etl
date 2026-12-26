@@ -4,17 +4,34 @@ Spark cannot read a zip, and one giant JSON document per file suits Spark badly,
 land_bulk streams the reports out of each zip and writes them as JSON Lines instead.
 """
 import io
+import logging
 import re
 import zipfile
 from collections.abc import Iterator
 
 import ijson
 import requests
+from tenacity import (
+    RetryCallState,
+    before_sleep_log,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from lakehouse.config import Names
 from lakehouse.openfda_api import retry_like_ingest
+from pipeline.ingest import is_retryable
+
+log = logging.getLogger(__name__)
 
 DOWNLOAD_INDEX_URL = "https://api.fda.gov/download.json"
+
+# How long to wait after a 429 that says nothing usable, and the longest we will wait
+# even when the server asks for more.
+RATE_LIMIT_DEFAULT_SECONDS = 60
+RETRY_AFTER_CAP_SECONDS = 300
 
 # "drug-event-0018-of-0036": the number after "drug-event-" is the part number.
 _PART_NUMBER = re.compile(r"-(\d{4})-of-\d{4}$")
@@ -28,7 +45,64 @@ def fetch_download_index() -> dict:
     return response.json()
 
 
-@retry_like_ingest
+def is_retryable_download(exception: BaseException) -> bool:
+    """Retry what pipeline.ingest retries, and also HTTP 429 (too many requests).
+
+    The bulk download host answered 429 during the first full prod backfill. Among
+    HTTP status errors is_retryable accepts only 5xx, so without this a 429 would
+    stop the backfill.
+    """
+    if is_retryable(exception):
+        return True
+    return (
+        isinstance(exception, requests.HTTPError)
+        and exception.response is not None
+        and exception.response.status_code == 429
+    )
+
+
+def rate_limit_wait(exception: BaseException) -> float | None:
+    """Seconds to wait after a 429, or None when the error is not a 429.
+
+    Uses the Retry-After header when it is a whole number of seconds, capped at five
+    minutes. A missing header, or the HTTP-date form, counts as not a number: wait a minute.
+    """
+    if not isinstance(exception, requests.HTTPError) or exception.response is None:
+        return None
+    if exception.response.status_code != 429:
+        return None
+    header = exception.response.headers.get("Retry-After", "").strip()
+    # Only the ASCII digits 0 to 9: str.isdigit() also accepts characters such as "²"
+    # that int() cannot read.
+    if not header or not all(character in "0123456789" for character in header):
+        return RATE_LIMIT_DEFAULT_SECONDS
+    # int() refuses strings of more than 4300 digits, so a number with more digits than
+    # the cap (after leading zeros) is over the cap without converting it.
+    digits = header.lstrip("0") or "0"
+    if len(digits) > len(str(RETRY_AFTER_CAP_SECONDS)):
+        return RETRY_AFTER_CAP_SECONDS
+    return min(int(digits), RETRY_AFTER_CAP_SECONDS)
+
+
+_exponential_wait = wait_exponential(multiplier=1, min=2, max=30)
+
+
+def _wait_before_retry(retry_state: RetryCallState) -> float:
+    """After a 429 wait as the server asks; after anything else back off exponentially."""
+    seconds = rate_limit_wait(retry_state.outcome.exception())
+    if seconds is None:
+        return _exponential_wait(retry_state)
+    return seconds
+
+
+@retry(
+    stop=stop_after_attempt(4),
+    wait=_wait_before_retry,
+    retry=retry_if_exception(is_retryable_download),
+    before_sleep=before_sleep_log(log, logging.WARNING),
+    # After the last attempt, raise the HTTPError itself, not tenacity's RetryError.
+    reraise=True,
+)
 def fetch_zip(url: str) -> bytes:
     """Download one part. The largest is about 180 MB, which fits in memory."""
     response = requests.get(url, timeout=600)

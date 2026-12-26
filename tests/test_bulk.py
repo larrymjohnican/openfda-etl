@@ -166,10 +166,11 @@ def test_verify_count_mismatch_raises():
 
 
 class FakeResponse:
-    def __init__(self, status_code=200, payload=None, content=b""):
+    def __init__(self, status_code=200, payload=None, content=b"", headers=None):
         self.status_code = status_code
         self._payload = payload
         self.content = content
+        self.headers = headers or {}
 
     def json(self):
         return self._payload
@@ -200,3 +201,101 @@ def test_fetch_zip_retries_a_server_error(monkeypatch):
     answers = [FakeResponse(503), FakeResponse(content=b"ok")]
     monkeypatch.setattr(requests, "get", lambda url, params=None, timeout=None: answers.pop(0))
     assert bulk.fetch_zip("https://download.open.fda.gov/x.zip") == b"ok"
+
+
+def test_fetch_zip_backs_off_exponentially_after_a_server_error(monkeypatch):
+    # Not the 60 seconds a 429 gets: a 5xx waits 2, 2, 4 like retry_like_ingest.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(503),
+        FakeResponse(503),
+        FakeResponse(503),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip("https://download.open.fda.gov/x.zip") == b"ok"
+    assert waits == [2, 2, 4]
+
+
+ZIP_URL = "https://download.open.fda.gov/x.zip"
+
+
+def serve(monkeypatch, answers):
+    """Make requests.get answer from `answers` in turn; return the request log and the waits."""
+    requested = []
+    waits = []
+    monkeypatch.setattr(bulk.fetch_zip.retry, "sleep", waits.append)
+
+    def get(url, params=None, timeout=None):
+        requested.append(url)
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    monkeypatch.setattr(requests, "get", get)
+    return requested, waits
+
+
+def test_fetch_zip_waits_retry_after_on_429(monkeypatch):
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "7"}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [7]
+
+
+def test_fetch_zip_429_without_retry_after_waits_a_minute(monkeypatch):
+    _, waits = serve(monkeypatch, [FakeResponse(429), FakeResponse(content=b"ok")])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [60]
+
+
+def test_fetch_zip_caps_retry_after_at_five_minutes(monkeypatch):
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "3600"}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [300]
+
+
+def test_fetch_zip_429_with_a_date_retry_after_waits_a_minute(monkeypatch):
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [60]
+
+
+def test_fetch_zip_gives_up_after_four_attempts(monkeypatch):
+    requested, waits = serve(monkeypatch, [FakeResponse(429, headers={"Retry-After": "5"})])
+    with pytest.raises(requests.HTTPError):
+        bulk.fetch_zip(ZIP_URL)
+    assert len(requested) == 4
+    assert waits == [5, 5, 5]
+
+
+def test_fetch_zip_429_with_a_digit_that_is_not_a_number_waits_a_minute(monkeypatch):
+    # "²" passes str.isdigit() but int() cannot parse it.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "²"}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [60]
+
+
+def test_fetch_zip_caps_a_retry_after_with_thousands_of_digits(monkeypatch):
+    # int() refuses a string of more than 4300 digits, so the cap must not rely on it.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "9" * 4301}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [300]
+
+
+def test_fetch_zip_does_not_retry_a_404(monkeypatch):
+    requested, waits = serve(monkeypatch, [FakeResponse(404)])
+    with pytest.raises(requests.HTTPError):
+        bulk.fetch_zip(ZIP_URL)
+    assert len(requested) == 1
+    assert waits == []
