@@ -132,13 +132,16 @@ def test_schema_sampling_limit_refused_by_serverless_does_not_fail_bronze(capsys
     # Auto Loader's default sample and say so, not fail the task.
     class RefusingConf:
         def set(self, key, value):
-            raise PySparkException("[CONFIG_NOT_AVAILABLE] Configuration is not available.")
+            raise PySparkException("[CONFIG_NOT_AVAILABLE] Not available.\n\tat java.lang.Thread.run")
 
     class RefusingSpark:
         conf = RefusingConf()
 
     assert bronze.limit_schema_sampling(RefusingSpark()) is False
-    assert "default" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "default" in output
+    assert "CONFIG_NOT_AVAILABLE" in output
+    assert "java.lang" not in output  # one line, not the JVM stack trace
 
 
 def test_nothing_landed_returns_without_starting_a_stream(capsys):

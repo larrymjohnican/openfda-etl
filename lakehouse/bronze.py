@@ -116,7 +116,8 @@ def limit_schema_sampling(spark) -> bool:
     try:
         spark.conf.set("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles", "5")
     except PySparkException as error:
-        print(f"bronze: schema sample limit not available here, using the default sample ({error})")
+        reason = str(error).splitlines()[0]  # the first line only, not the JVM stack trace
+        print(f"bronze: schema sample limit not available here, using the default sample ({reason})")
         return False
     return True
 
