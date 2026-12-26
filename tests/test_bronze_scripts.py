@@ -1,0 +1,136 @@
+"""land_fixture.sh and check_bronze_rerun.sh, run against fakes, never the real Databricks.
+
+A fake `databricks` first on PATH logs every call. A fake python (OPENFDA_PYTHON) answers
+`-m lakehouse.dbsql` queries from a list of canned values, and runs real python for
+everything else, such as the snippet that builds names from lakehouse.config.
+"""
+import gzip
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).parent.parent / "scripts"
+LAND = SCRIPTS / "land_fixture.sh"
+RERUN = SCRIPTS / "check_bronze_rerun.sh"
+FIXTURE = Path(__file__).parent / "fixtures" / "api_sample_2026-09-26.jsonl"
+
+
+@pytest.fixture
+def fakes(tmp_path):
+    """A run(script, *args, query_answers=[...]) helper with the fakes in place."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.log"
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    fake_cli = bin_dir / "databricks"
+    # Log the arguments; for `fs cp` also keep a copy of the file being uploaded,
+    # because the script deletes its temporary file afterwards.
+    fake_cli.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "databricks $*" >> "{calls}"\n'
+        'if [[ "$1 $2" == "fs cp" ]]; then\n'
+        '  for arg in "$@"; do\n'
+        '    if [[ "$arg" != -* && "$arg" != dbfs:* && "$arg" != fs && "$arg" != cp && -f "$arg" ]]; then\n'
+        f'      cp "$arg" "{uploads}/uploaded.gz"\n'
+        "    fi\n"
+        "  done\n"
+        "fi\n"
+    )
+    fake_cli.chmod(0o755)
+    answers = tmp_path / "answers.txt"
+    fake_python = bin_dir / "fake_python"
+    fake_python.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == "-m" ]]; then\n'
+        f'  echo "dbsql $*" >> "{calls}"\n'
+        f'  head -n 1 "{answers}"\n'
+        f'  tail -n +2 "{answers}" > "{answers}.rest" && mv "{answers}.rest" "{answers}"\n'
+        "else\n"
+        f'  exec "{sys.executable}" "$@"\n'
+        "fi\n"
+    )
+    fake_python.chmod(0o755)
+
+    def run(script, *args, query_answers=()):
+        answers.write_text("".join(f"{value}\n" for value in query_answers))
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "OPENFDA_PYTHON": str(fake_python)}
+        return subprocess.run([str(script), *args], capture_output=True, text=True, env=env, check=False)
+
+    run.calls = lambda: calls.read_text().splitlines() if calls.exists() else []
+    run.uploaded = uploads / "uploaded.gz"
+    return run
+
+
+@pytest.mark.parametrize("script", [LAND, RERUN])
+def test_scripts_are_executable(script):
+    assert script.stat().st_mode & 0o111
+
+
+@pytest.mark.parametrize("prefix", ["openfda_", "crew_t3", "", "crew_t3_; rm -rf /"])
+def test_land_fixture_refuses_a_prefix_it_may_not_touch(fakes, prefix):
+    result = fakes(LAND, prefix, str(FIXTURE), "2026-09-26.jsonl.gz")
+
+    assert result.returncode != 0
+    assert "prefix" in result.stderr.lower()
+    assert fakes.calls() == []
+
+
+@pytest.mark.parametrize("name", ["../x.jsonl.gz", "a/b.jsonl.gz", "plain.jsonl", "x y.jsonl.gz"])
+def test_land_fixture_refuses_a_bad_file_name(fakes, name):
+    result = fakes(LAND, "crew_t3_", str(FIXTURE), name)
+
+    assert result.returncode != 0
+    assert fakes.calls() == []
+
+
+def test_land_fixture_needs_three_arguments(fakes):
+    result = fakes(LAND, "crew_t3_", str(FIXTURE))
+
+    assert result.returncode == 2
+    assert "usage" in result.stderr.lower()
+
+
+def test_land_fixture_uploads_the_gzipped_file_into_incoming_api(fakes):
+    result = fakes(LAND, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz")
+
+    assert result.returncode == 0, result.stderr
+    upload_calls = [line for line in fakes.calls() if line.startswith("databricks fs cp")]
+    assert len(upload_calls) == 1
+    assert "dbfs:/Volumes/workspace/crew_t3_bronze/landing/incoming/api/2026-09-26.jsonl.gz" in upload_calls[0]
+    assert "--overwrite" in upload_calls[0]
+    assert "--profile openfda" in upload_calls[0]
+    assert gzip.decompress(fakes.uploaded.read_bytes()) == FIXTURE.read_bytes()
+
+
+def test_rerun_check_passes_when_count_is_same_and_timestamp_is_newer(fakes):
+    # answers: count before, newest stamp before, count after, newest stamp after
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 50, 2000])
+
+    assert result.returncode == 0, result.stderr
+    assert any("bundle run openfda_daily" in line for line in fakes.calls())
+    assert any("start_date=2026-12-01" in line for line in fakes.calls())
+
+
+def test_rerun_check_fails_when_the_file_was_not_read_again(fakes):
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 50, 1000])
+
+    assert result.returncode != 0
+    assert "_ingested_at" in result.stderr
+
+
+def test_rerun_check_fails_when_the_count_changed(fakes):
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 100, 2000])
+
+    assert result.returncode != 0
+    assert "count" in result.stderr.lower()
+
+
+def test_rerun_check_fails_before_relanding_when_the_file_is_not_in_bronze(fakes):
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[0, "NULL"])
+
+    assert result.returncode != 0
+    assert not any("fs cp" in line for line in fakes.calls())
