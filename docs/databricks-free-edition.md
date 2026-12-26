@@ -87,6 +87,28 @@ Git folder: `/Users/<login>/openfda-etl`, created with
 - `bundle run` works from a fresh export of the repo after an earlier, separate `deploy`,
   because the deploy state lives in the workspace.
 
+## Bronze findings (Task 3)
+
+Measured with `scripts/live_check.sh` under prefix `crew_t3_`.
+
+1. **Nested objects arrive as JSON strings.** With `cloudFiles.inferColumnTypes=false`,
+   Auto Loader reads every nested object (`patient`, `sender`, `receiver`, `primarysource`,
+   `reportduplicate`) as one string column, not a struct. A dotted schema hint such as
+   `patient.patientsex STRING` then fails with `DELTA_ADD_COLUMN_PARENT_NOT_STRUCT`. Bronze
+   pins `patient` as a full struct instead (`SCHEMA_HINTS` in `lakehouse/bronze.py`), so
+   silver gets `patient.drug` and `patient.reaction` as arrays of structs. The other nested
+   objects stay JSON strings; silver does not read them. A field that is not in the pinned
+   struct goes into `_rescued_data`, which is how the unknown `crewtestfield` is kept.
+2. **Hint syntax.** Top-level hints are table columns (`name STRING`); inside `STRUCT<...>`
+   fields are `name: STRING`. A hint on a whole column replaces its inferred type.
+3. **The schema sample limit cannot be set on serverless.** `cloudFiles.schemaInference.
+   sampleSize.numFiles` is not a reader option (`CF_UNKNOWN_OPTION_KEYS_ERROR`), and the Spark
+   setting `spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles` is refused with
+   `CONFIG_NOT_AVAILABLE`. Bronze tries the setting, prints one line when it is refused, and
+   goes on with Auto Loader's default sample.
+4. **A rerun proof run** (`scripts/check_bronze_rerun.sh`) took about 3.5 minutes, most of it
+   the six-task `openfda_daily` job.
+
 ## Things that behaved differently from the spec
 
 1. **No `__file__` on serverless.** A `spark_python_task` script is run with `exec()`, so
