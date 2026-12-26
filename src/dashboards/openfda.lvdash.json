@@ -1,0 +1,546 @@
+{
+  "datasets": [
+    {
+      "name": "ds_top_drugs",
+      "displayName": "Top suspect drugs",
+      "queryLines": [
+        "SELECT drug_name, reports, serious_reports ",
+        "FROM serious_outcomes_by_drug ",
+        "ORDER BY reports DESC, drug_name ",
+        "LIMIT 20"
+      ]
+    },
+    {
+      "name": "ds_drug_reactions",
+      "displayName": "Reactions by drug",
+      "queryLines": [
+        "SELECT drug_name, reaction, report_count ",
+        "FROM drug_reaction_counts ",
+        "WHERE drug_name IN (SELECT drug_name FROM serious_outcomes_by_drug) ",
+        "QUALIFY row_number() OVER (PARTITION BY drug_name ORDER BY report_count DESC, reaction) <= 15"
+      ]
+    },
+    {
+      "name": "ds_weekly",
+      "displayName": "Weekly trend",
+      "queryLines": [
+        "SELECT week_start, quarter, first_date, last_date, days_covered, is_full_week, ",
+        "reports, serious_reports, serious_share, ",
+        "CASE WHEN is_full_week THEN 'full week' ELSE 'partial week' END AS week_kind, ",
+        "concat(CAST(first_date AS STRING), CASE WHEN is_full_week THEN '' ",
+        "ELSE concat(' (partial, ', CAST(days_covered AS STRING), ' days)') END) AS week_label ",
+        "FROM weekly_trends ",
+        "ORDER BY first_date"
+      ]
+    },
+    {
+      "name": "ds_serious",
+      "displayName": "Serious outcomes by drug",
+      "queryLines": [
+        "SELECT drug_name, reports, serious_reports, death_reports, hospitalization_reports, ",
+        "serious_rate, death_rate, hospitalization_rate, ",
+        "MIN(reports) OVER () AS min_reports_shown ",
+        "FROM serious_outcomes_by_drug ",
+        "ORDER BY reports DESC, drug_name ",
+        "LIMIT 15"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "top_drugs",
+      "displayName": "Top suspect drugs",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "top-drugs-header",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Top suspect drugs\n",
+                "\n",
+                "Reports where the drug is the suspect drug, in the coverage window. A report counts once per drug. Drugs with too few reports are left out of the gold tables, so they never appear here."
+              ]
+            }
+          },
+          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "top-drugs-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_top_drugs",
+                  "fields": [
+                    {"name": "drug_name", "expression": "`drug_name`"},
+                    {"name": "sum(reports)", "expression": "SUM(`reports`)"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(reports)",
+                  "scale": {"type": "quantitative"},
+                  "displayName": "Reports"
+                },
+                "y": {
+                  "fieldName": "drug_name",
+                  "scale": {"type": "categorical", "sort": {"by": "value"}},
+                  "displayName": "Drug"
+                }
+              },
+              "frame": {"showTitle": true, "title": "Reports per suspect drug (top 20)"}
+            }
+          },
+          "position": {"x": 0, "y": 2, "width": 8, "height": 9}
+        },
+        {
+          "widget": {
+            "name": "top-drugs-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_top_drugs",
+                  "fields": [
+                    {"name": "drug_name", "expression": "`drug_name`"},
+                    {"name": "reports", "expression": "`reports`"},
+                    {"name": "serious_reports", "expression": "`serious_reports`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "drug_name", "displayName": "Drug"},
+                  {"fieldName": "reports", "displayName": "Reports"},
+                  {"fieldName": "serious_reports", "displayName": "Serious"}
+                ]
+              },
+              "frame": {"showTitle": true, "title": "The same drugs, as numbers"}
+            }
+          },
+          "position": {"x": 8, "y": 2, "width": 4, "height": 9}
+        }
+      ]
+    },
+    {
+      "name": "reactions",
+      "displayName": "Reactions by drug",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "reactions-header",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Top reactions for a chosen drug\n",
+                "\n",
+                "Pick a drug in the filter. With no drug picked, the list adds up every drug. A drug and a reaction on the same report does not mean the drug caused the reaction."
+              ]
+            }
+          },
+          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "reactions-drug-filter",
+            "queries": [
+              {
+                "name": "drug_options",
+                "query": {
+                  "datasetName": "ds_drug_reactions",
+                  "fields": [{"name": "drug_name", "expression": "`drug_name`"}],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {"fieldName": "drug_name", "displayName": "Drug", "queryName": "drug_options"}
+                ]
+              },
+              "frame": {"showTitle": true, "title": "Drug"}
+            }
+          },
+          "position": {"x": 0, "y": 2, "width": 4, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "reactions-note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Each drug keeps its 15 most reported reactions. Reactions are matched by their MedDRA preferred term, in upper case."
+              ]
+            }
+          },
+          "position": {"x": 4, "y": 2, "width": 8, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "reactions-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_drug_reactions",
+                  "fields": [
+                    {"name": "reaction", "expression": "`reaction`"},
+                    {"name": "sum(report_count)", "expression": "SUM(`report_count`)"}
+                  ],
+                  "disaggregated": false,
+                  "orders": [{"direction": "DESC", "expression": "SUM(`report_count`)"}]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "reaction", "displayName": "Reaction"},
+                  {"fieldName": "sum(report_count)", "displayName": "Reports"}
+                ]
+              },
+              "frame": {"showTitle": true, "title": "Most reported reactions"}
+            }
+          },
+          "position": {"x": 0, "y": 4, "width": 12, "height": 8}
+        }
+      ]
+    },
+    {
+      "name": "weekly",
+      "displayName": "Weekly trend",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "weekly-header",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Weekly trend\n",
+                "\n",
+                "Reports and the share of them that are serious, by calendar week (Monday to Sunday). A week that is cut off by the start or end of the coverage window, or by a quarter boundary, is labeled partial and drawn in a different color: do not compare it with a full week."
+              ]
+            }
+          },
+          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "weekly-reports-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_weekly",
+                  "fields": [
+                    {"name": "week_label", "expression": "`week_label`"},
+                    {"name": "week_kind", "expression": "`week_kind`"},
+                    {"name": "sum(reports)", "expression": "SUM(`reports`)"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "week_label",
+                  "scale": {"type": "categorical", "sort": {"by": "alphabetical"}},
+                  "displayName": "Week starting"
+                },
+                "y": {
+                  "fieldName": "sum(reports)",
+                  "scale": {"type": "quantitative"},
+                  "displayName": "Reports"
+                },
+                "color": {
+                  "fieldName": "week_kind",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {"value": "full week", "color": "#0072B2"},
+                      {"value": "partial week", "color": "#E69F00"}
+                    ]
+                  },
+                  "displayName": "Week"
+                }
+              },
+              "frame": {"showTitle": true, "title": "Reports per week"}
+            }
+          },
+          "position": {"x": 0, "y": 2, "width": 6, "height": 7}
+        },
+        {
+          "widget": {
+            "name": "weekly-share-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_weekly",
+                  "fields": [
+                    {"name": "week_label", "expression": "`week_label`"},
+                    {"name": "week_kind", "expression": "`week_kind`"},
+                    {"name": "avg(serious_share)", "expression": "AVG(`serious_share`)"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "week_label",
+                  "scale": {"type": "categorical", "sort": {"by": "alphabetical"}},
+                  "displayName": "Week starting"
+                },
+                "y": {
+                  "fieldName": "avg(serious_share)",
+                  "scale": {"type": "quantitative", "domainMin": 0, "domainMax": 1},
+                  "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 0}},
+                  "displayName": "Serious share"
+                },
+                "color": {
+                  "fieldName": "week_kind",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {"value": "full week", "color": "#0072B2"},
+                      {"value": "partial week", "color": "#E69F00"}
+                    ]
+                  },
+                  "displayName": "Week"
+                }
+              },
+              "frame": {"showTitle": true, "title": "Share of reports that are serious"}
+            }
+          },
+          "position": {"x": 6, "y": 2, "width": 6, "height": 7}
+        },
+        {
+          "widget": {
+            "name": "weekly-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_weekly",
+                  "fields": [
+                    {"name": "week_label", "expression": "`week_label`"},
+                    {"name": "quarter", "expression": "`quarter`"},
+                    {"name": "is_full_week", "expression": "`is_full_week`"},
+                    {"name": "days_covered", "expression": "`days_covered`"},
+                    {"name": "reports", "expression": "`reports`"},
+                    {"name": "serious_reports", "expression": "`serious_reports`"},
+                    {"name": "serious_share", "expression": "`serious_share`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "week_label", "displayName": "Week starting"},
+                  {"fieldName": "quarter", "displayName": "Quarter"},
+                  {"fieldName": "is_full_week", "displayName": "Full week"},
+                  {"fieldName": "days_covered", "displayName": "Days covered"},
+                  {"fieldName": "reports", "displayName": "Reports"},
+                  {"fieldName": "serious_reports", "displayName": "Serious"},
+                  {
+                    "fieldName": "serious_share",
+                    "displayName": "Serious share",
+                    "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 1}}
+                  }
+                ]
+              },
+              "frame": {"showTitle": true, "title": "Every week in the window"}
+            }
+          },
+          "position": {"x": 0, "y": 9, "width": 12, "height": 7}
+        }
+      ]
+    },
+    {
+      "name": "serious",
+      "displayName": "Serious outcomes",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "serious-header",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Serious outcomes by drug\n",
+                "\n",
+                "For each suspect drug: the share of its reports that are serious, that report a death and that report a hospitalization. A rate over a handful of reports means little, so a drug needs a minimum number of reports to appear."
+              ]
+            }
+          },
+          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "serious-min-reports",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_serious",
+                  "fields": [
+                    {"name": "min(min_reports_shown)", "expression": "MIN(`min_reports_shown`)"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "min(min_reports_shown)",
+                  "displayName": "Fewest reports behind any drug here"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Minimum report count shown",
+                "description": "Drugs below the job's min_reports setting are not in the table",
+                "showDescription": true
+              }
+            }
+          },
+          "position": {"x": 0, "y": 2, "width": 4, "height": 4}
+        },
+        {
+          "widget": {
+            "name": "serious-note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "The 15 drugs with the most reports. Serious means the report marks any serious outcome; death and hospitalization are counted separately and can overlap."
+              ]
+            }
+          },
+          "position": {"x": 4, "y": 2, "width": 8, "height": 4}
+        },
+        {
+          "widget": {
+            "name": "serious-rates-bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_serious",
+                  "fields": [
+                    {"name": "drug_name", "expression": "`drug_name`"},
+                    {"name": "avg(serious_rate)", "expression": "AVG(`serious_rate`)"},
+                    {"name": "avg(death_rate)", "expression": "AVG(`death_rate`)"},
+                    {"name": "avg(hospitalization_rate)", "expression": "AVG(`hospitalization_rate`)"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "scale": {"type": "quantitative", "domainMin": 0, "domainMax": 1},
+                  "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 0}},
+                  "fields": [
+                    {"fieldName": "avg(serious_rate)", "displayName": "Serious"},
+                    {"fieldName": "avg(death_rate)", "displayName": "Death"},
+                    {"fieldName": "avg(hospitalization_rate)", "displayName": "Hospitalization"}
+                  ]
+                },
+                "y": {
+                  "fieldName": "drug_name",
+                  "scale": {"type": "categorical"},
+                  "displayName": "Drug"
+                }
+              },
+              "mark": {"layout": "group"},
+              "frame": {"showTitle": true, "title": "Outcome rates per drug"}
+            }
+          },
+          "position": {"x": 0, "y": 6, "width": 12, "height": 9}
+        },
+        {
+          "widget": {
+            "name": "serious-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_serious",
+                  "fields": [
+                    {"name": "drug_name", "expression": "`drug_name`"},
+                    {"name": "reports", "expression": "`reports`"},
+                    {"name": "serious_reports", "expression": "`serious_reports`"},
+                    {"name": "death_reports", "expression": "`death_reports`"},
+                    {"name": "hospitalization_reports", "expression": "`hospitalization_reports`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "drug_name", "displayName": "Drug"},
+                  {"fieldName": "reports", "displayName": "Reports"},
+                  {"fieldName": "serious_reports", "displayName": "Serious"},
+                  {"fieldName": "death_reports", "displayName": "Death"},
+                  {"fieldName": "hospitalization_reports", "displayName": "Hospitalization"}
+                ]
+              },
+              "frame": {"showTitle": true, "title": "Counts behind the rates"}
+            }
+          },
+          "position": {"x": 0, "y": 15, "width": 12, "height": 7}
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {"light": "#FCFCFC", "dark": "#1F272D"},
+      "widgetBackgroundColor": {"light": "#FFFFFF", "dark": "#11171C"},
+      "fontColor": {"light": "#11171C", "dark": "#E8ECF0"},
+      "selectionColor": {"light": "#2272B4", "dark": "#8ACAFF"},
+      "visualizationColors": ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"],
+      "widgetHeaderAlignment": "LEFT"
+    }
+  }
+}
