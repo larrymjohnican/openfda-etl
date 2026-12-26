@@ -15,9 +15,7 @@
       "displayName": "Reactions by drug",
       "queryLines": [
         "SELECT drug_name, reaction, report_count ",
-        "FROM drug_reaction_counts ",
-        "WHERE drug_name IN (SELECT drug_name FROM serious_outcomes_by_drug) ",
-        "QUALIFY row_number() OVER (PARTITION BY drug_name ORDER BY report_count DESC, reaction) <= 15"
+        "FROM drug_reaction_counts"
       ]
     },
     {
@@ -185,7 +183,7 @@
             "name": "reactions-note",
             "multilineTextboxSpec": {
               "lines": [
-                "Each drug keeps its 15 most reported reactions. Reactions are matched by their MedDRA preferred term, in upper case."
+                "The table is sorted by report count, highest first. Reactions are matched by their MedDRA preferred term, in upper case."
               ]
             }
           },

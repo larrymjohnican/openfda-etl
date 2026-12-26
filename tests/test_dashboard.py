@@ -148,6 +148,25 @@ def test_every_dataset_feeds_a_widget(spec):
     assert used == {d["name"] for d in spec["datasets"]}
 
 
+def test_reactions_dataset_keeps_every_drug_reaction_pair(spec):
+    # With no drug picked the table adds up every drug, so the dataset must hold every
+    # pair. Trimming each drug to its top reactions first understated the totals, and
+    # limiting drugs to those in serious_outcomes_by_drug hid drugs from the picker.
+    import sqlite3
+
+    sql = dict(dashboard.dataset_queries(spec))["ds_drug_reactions"]
+    connection = sqlite3.connect(":memory:")  # no serious_outcomes_by_drug table here
+    connection.execute("CREATE TABLE drug_reaction_counts (drug_name, reaction, report_count)")
+    # Drug A: 15 reactions that beat SHARED, which is its 16th with 10 reports.
+    pairs = [("A", f"R{i}", 100 + i) for i in range(15)] + [("A", "SHARED", 10)]
+    pairs += [("B", "SHARED", 15), ("SMALL", "R0", 1)]
+    connection.executemany("INSERT INTO drug_reaction_counts VALUES (?, ?, ?)", pairs)
+    rows = connection.execute(sql).fetchall()
+    assert len(rows) == len(pairs)
+    assert sum(row[2] for row in rows if row[1] == "SHARED") == 25
+    assert "SMALL" in {row[0] for row in rows}
+
+
 def test_the_minimum_report_count_is_taken_over_the_drugs_shown(spec):
     # The counter must show the fewest reports among the rows the page displays. MIN(...)
     # OVER () ran before LIMIT, so it also counted drugs that were cut off.
