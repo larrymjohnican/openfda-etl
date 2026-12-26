@@ -12,6 +12,7 @@ from pyspark.sql import functions as F
 
 from lakehouse.config import Names
 
+
 def _strings(names: str) -> str:
     """'a b c' as 'a: STRING, b: STRING, c: STRING', a struct's fields written short."""
     return ", ".join(f"{name}: STRING" for name in names.split())
