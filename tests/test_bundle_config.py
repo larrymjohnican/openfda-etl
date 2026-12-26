@@ -119,10 +119,12 @@ def test_daily_runs_at_seven_new_york_time_and_follows_the_paused_variable():
     assert schedule["pause_status"] == "${var.daily_schedule}"
 
 
-def test_daily_schedule_variable_defaults_to_paused():
+def test_daily_schedule_is_paused_everywhere_except_prod():
+    """Only prod runs on its own. Dev and crew deploys stay paused (prod: see test_ci_workflow)."""
     assert BUNDLE["variables"]["daily_schedule"]["default"] == "PAUSED"
-    for target in BUNDLE["targets"].values():
-        assert target.get("variables", {}).get("daily_schedule", "PAUSED") == "PAUSED"
+    for name, target in BUNDLE["targets"].items():
+        if name != "prod":
+            assert target.get("variables", {}).get("daily_schedule", "PAUSED") == "PAUSED"
 
 
 def test_backfill_has_no_schedule():

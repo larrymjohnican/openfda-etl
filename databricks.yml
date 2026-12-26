@@ -60,6 +60,8 @@ targets:
     variables:
       catalog: workspace
       schema_prefix: openfda_
+      # Prod runs daily on its own. Without this, every CI deploy would pause it again.
+      daily_schedule: UNPAUSED
     # Failure email goes to whoever deploys, in prod only, so test runs never email Larry.
     resources:
       jobs:
