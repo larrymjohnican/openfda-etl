@@ -47,7 +47,8 @@ def gold_tables(events, drugs, reactions):
 
 
 def run_checks(events, drugs, reactions, tables):
-    return quality.check_gold(events, drugs, reactions, tables, Q3_START, Q3_END, MIN_REPORTS)
+    # gold= by keyword, the name the Task 5 interface gives this argument.
+    return quality.check_gold(events, drugs, reactions, gold=tables, start=Q3_START, end=Q3_END, min_reports=MIN_REPORTS)
 
 
 def test_quality_passes_on_good_data(spark):
@@ -87,6 +88,12 @@ def add_ghost_pair(df):
     return df.unionByName(ghost)
 
 
+def add_cross_report_pair(df):
+    # Drug B and reaction NAUSEA both occur in the window, but never on the same suspect report.
+    pair = df.sparkSession.createDataFrame([("B", "NAUSEA", 1)], df.schema)
+    return df.unionByName(pair)
+
+
 # (case id, table to damage, how to damage it, text the message must contain)
 FAILURES = [
     ("negative_count", "drug_reaction_counts", lambda df: df.withColumn("report_count", F.lit(-1)), "negative"),
@@ -97,6 +104,7 @@ FAILURES = [
     ("null_share_with_reports", "weekly_trends", null_share_on_busy_week, "serious_share"),
     ("share_above_one", "weekly_trends", lambda df: df.withColumn("serious_share", F.when(F.col("reports") > 0, F.lit(1.5))), "serious_share"),
     ("orphan_pair", "drug_reaction_counts", add_ghost_pair, "not found in silver"),
+    ("orphan_pair_from_separate_reports", "drug_reaction_counts", add_cross_report_pair, "not found in silver"),
     ("reports_sum_off_by_one", "weekly_trends", add_one_to_a_week, "reports sum"),
     ("missing_bucket", "weekly_trends", lambda df: df.where(~week_of(date(2026, 7, 6))), "missing bucket"),
     ("duplicate_bucket", "weekly_trends", lambda df: df.unionByName(df.limit(1)), "unexpected or duplicate bucket"),

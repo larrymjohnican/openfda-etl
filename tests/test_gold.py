@@ -37,6 +37,23 @@ def test_week_crossing_quarter_is_split(spark):
     ]
 
 
+def test_split_week_reports_go_to_their_own_quarter(spark):
+    # Sep 30 is Q3 and Oct 1 is Q4, in the same Monday week. Each report counts once, in its own quarter.
+    rows = weekly_rows(
+        spark,
+        [
+            ("a", date(2026, 9, 30), "1", None, None),
+            ("b", date(2026, 9, 30), "2", None, None),
+            ("c", date(2026, 10, 1), "2", None, None),
+        ],
+        start=date(2026, 9, 28),
+        end=date(2026, 10, 4),
+    )
+    q3, q4 = rows
+    assert (q3.quarter, q3.reports, q3.serious_reports, q3.serious_share) == ("2026-Q3", 2, 1, 0.5)
+    assert (q4.quarter, q4.reports, q4.serious_reports, q4.serious_share) == ("2026-Q4", 1, 0, 0.0)
+
+
 def test_window_is_inclusive_and_bounded(spark):
     rows = weekly_rows(
         spark,

@@ -12,7 +12,7 @@ from datetime import date
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
-from lakehouse import gold
+from lakehouse import gold as gold_transforms  # check_gold has a parameter named gold
 
 DRUG_REACTION = "drug_reaction_counts"
 SERIOUS_OUTCOMES = "serious_outcomes_by_drug"
@@ -89,7 +89,7 @@ def check_pairs_trace_to_silver(
     The pairs silver supports are worked out again from silver. A gold pair
     missing from that set is an orphan (the anti-join).
     """
-    silver_pairs = gold.drug_reaction_counts(events, drugs, reactions, start, end).select("drug_name", "reaction")
+    silver_pairs = gold_transforms.drug_reaction_counts(events, drugs, reactions, start, end).select("drug_name", "reaction")
     messages = []
     orphans = drug_reaction.select("drug_name", "reaction").join(silver_pairs, ["drug_name", "reaction"], "left_anti")
     orphan_count = orphans.count()
@@ -103,7 +103,7 @@ def check_pairs_trace_to_silver(
 def check_weekly_calendar(events: DataFrame, weekly: DataFrame, start: date, end: date) -> list[str]:
     """Check 4: one row per calendar bucket, reports and days add up."""
     messages = []
-    expected = Counter((b["week_start"], b["quarter"]) for b in gold.weekly_buckets(start, end))
+    expected = Counter((b["week_start"], b["quarter"]) for b in gold_transforms.weekly_buckets(start, end))
     actual = Counter((r.week_start, r.quarter) for r in weekly.select("week_start", "quarter").collect())
     missing = sorted((expected - actual).keys())
     extra = sorted((actual - expected).keys(), key=str)
@@ -115,7 +115,8 @@ def check_weekly_calendar(events: DataFrame, weekly: DataFrame, start: date, end
     totals = weekly.agg(F.sum("reports").alias("reports"), F.sum("days_covered").alias("days")).first()
     gold_reports = totals.reports or 0
     gold_days = totals.days or 0
-    silver_reports = gold.events_in_window(events, start, end).select(F.countDistinct("safetyreportid")).first()[0]
+    in_window = gold_transforms.events_in_window(events, start, end)
+    silver_reports = in_window.select(F.countDistinct("safetyreportid")).first()[0]
     window_days = (end - start).days + 1
     if gold_reports != silver_reports:
         messages.append(f"{WEEKLY}: reports sum {gold_reports} does not match the silver report count {silver_reports}")
@@ -128,22 +129,22 @@ def check_gold(
     events: DataFrame,
     drugs: DataFrame,
     reactions: DataFrame,
-    gold_tables: dict[str, DataFrame],
+    gold: dict[str, DataFrame],
     start: date,
     end: date,
     min_reports: int,
 ) -> list[str]:
     """Run every check. Returns one message per failure, or [] when all pass.
 
-    gold_tables is keyed by the three table names (drug_reaction_counts,
+    gold is keyed by the three table names (drug_reaction_counts,
     serious_outcomes_by_drug, weekly_trends).
     """
-    drug_reaction = gold_tables[DRUG_REACTION]
-    serious = gold_tables[SERIOUS_OUTCOMES]
-    weekly = gold_tables[WEEKLY]
+    drug_reaction = gold[DRUG_REACTION]
+    serious = gold[SERIOUS_OUTCOMES]
+    weekly = gold[WEEKLY]
 
     messages = []
-    for table, df in gold_tables.items():
+    for table, df in gold.items():
         messages += check_keys_and_counts(table, df)
     messages += check_serious_outcomes(serious, min_reports)
     messages += check_weekly_shares(weekly)
