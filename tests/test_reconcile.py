@@ -2,7 +2,7 @@
 import subprocess
 import sys
 import types
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -154,22 +154,35 @@ def test_sqlserver_counts_reads_per_date_counts(monkeypatch):
     assert log["closed"]
 
 
-def test_databricks_counts_asks_only_for_the_given_range(monkeypatch):
+def fake_silver(monkeypatch, silver):
+    """Make dbsql.query answer like silver: a date list, then counts for the dates asked."""
     seen = []
 
     def fake_query(sql):
         seen.append(sql)
-        return [(DAY_1, 1041, 3156, 2440)]
+        if "GROUP BY" in sql:
+            return [(day, *counts) for day, counts in silver.items() if f"DATE '{day}'" in sql]
+        return [(day,) for day in silver]
 
     monkeypatch.setattr(dbsql, "query", fake_query)
-    result = databricks_counts(PROD, DAY_1, date(2026, 9, 28))
-    assert result == {DAY_1: COUNTS_1}
-    assert len(seen) == 1
-    for day in ("2026-09-26", "2026-09-27", "2026-09-28"):
-        assert f"DATE '{day}'" in seen[0]
-    assert "2026-09-25" not in seen[0]
-    assert "2026-09-29" not in seen[0]
+    return seen
+
+
+def test_databricks_counts_covers_every_silver_date(monkeypatch):
+    old_day = date(1996, 5, 7)
+    later_day = date(2026, 9, 30)
+    seen = fake_silver(monkeypatch, {old_day: COUNTS_2, DAY_1: COUNTS_1, later_day: COUNTS_2})
+    result = databricks_counts(PROD)
+    assert result == {old_day: COUNTS_2, DAY_1: COUNTS_1, later_day: COUNTS_2}
+    assert len(seen) == 2
     assert "workspace.openfda_silver.adverse_events" in seen[0]
+    assert "DATE '1996-05-07'" in seen[1]
+
+
+def test_databricks_counts_of_empty_silver_asks_no_second_question(monkeypatch):
+    seen = fake_silver(monkeypatch, {})
+    assert databricks_counts(PROD) == {}
+    assert len(seen) == 1
 
 
 def write_env(tmp_path):
@@ -190,8 +203,7 @@ def sides(monkeypatch):
             raise state["sql"]
         return state["sql"]
 
-    def fake_dbx(names, first, last):
-        state["range"] = (first, last)
+    def fake_dbx(names):
         if isinstance(state["dbx"], Exception):
             raise state["dbx"]
         return state["dbx"]
@@ -214,8 +226,6 @@ def test_main_exit_0_when_shared_dates_match(sides, tmp_path, capsys):
     assert "2026-09-26" in output
     assert "differences: 0" in output
     assert PASSWORD not in output
-    # Databricks is asked only about the days SQL Server covers
-    assert sides["range"] == (DAY_1, DAY_2)
 
 
 def test_main_exit_1_when_a_shared_date_differs(sides, tmp_path, capsys):
@@ -234,14 +244,26 @@ def test_main_one_sided_dates_do_not_fail_the_run(sides, tmp_path, capsys):
     assert "only in Databricks: 2026-09-27" in output
 
 
+ESCAPED_PASSWORD = PASSWORD.replace("}", "}}")
+LEAKY_ERRORS = [
+    RuntimeError(f"login failed: DRIVER={{x}};SERVER=10.0.0.9;DATABASE=FdaDB;UID=sa;PWD={{{ESCAPED_PASSWORD}}}"),
+    RuntimeError(f"login failed for {PASSWORD}"),
+    KeyError(PASSWORD),
+    KeyError(f"PWD={{{ESCAPED_PASSWORD}}}"),
+]
+
+
 @pytest.mark.parametrize("failing", ["sql", "dbx"])
-def test_main_exit_2_when_one_side_raises_and_hides_the_password(sides, tmp_path, capsys, failing):
-    escaped = PASSWORD.replace("}", "}}")
-    sides[failing] = RuntimeError(f"login failed for PWD={{{escaped}}} ({PASSWORD})")
+@pytest.mark.parametrize("error", LEAKY_ERRORS, ids=["connection-string", "password", "key-error", "key-error-pwd"])
+def test_main_exit_2_when_one_side_raises_and_shows_no_exception_text(sides, tmp_path, capsys, failing, error):
+    sides[failing] = error
     code, output = run_main(tmp_path, capsys)
     assert code == 2
-    assert PASSWORD not in output
-    assert "RuntimeError" in output
+    for secret in (PASSWORD, ESCAPED_PASSWORD, "DATABASE=FdaDB", "UID=sa", "PWD=", "SERVER="):
+        assert secret not in output
+    # what is shown: which read failed, and the kind of error
+    assert type(error).__name__ in output
+    assert ("SQL Server" if failing == "sql" else "Databricks") in output
 
 
 def test_main_exit_2_when_the_env_file_lacks_the_password(sides, tmp_path, capsys):
@@ -252,11 +274,51 @@ def test_main_exit_2_when_the_env_file_lacks_the_password(sides, tmp_path, capsy
     assert "FDA_DB_PASSWORD" in capsys.readouterr().err
 
 
-def test_main_exit_2_when_there_is_nothing_to_compare(sides, tmp_path, capsys):
-    sides["dbx"] = {}
-    code, output = run_main(tmp_path, capsys)
+def test_main_exit_2_when_the_env_file_is_missing(sides, tmp_path, capsys):
+    code = main(["--env-file", str(tmp_path / "nope.env"), "--sql-host", "10.0.0.9"])
     assert code == 2
-    assert "no shared dates" in output
+    assert "FileNotFoundError" in capsys.readouterr().err
+
+
+def test_main_disjoint_dates_exit_0_and_list_both_sides(sides, tmp_path, capsys):
+    sides["sql"] = {DAY_1: COUNTS_1}
+    sides["dbx"] = {DAY_2: COUNTS_2}
+    code, output = run_main(tmp_path, capsys)
+    assert code == 0
+    assert "shared dates: 0, differences: 0" in output
+    assert "only in SQL Server: 2026-09-26" in output
+    assert "only in Databricks: 2026-09-27" in output
+
+
+@pytest.mark.parametrize("empty", ["sql", "dbx"])
+def test_main_an_empty_side_exits_0(sides, tmp_path, capsys, empty):
+    sides[empty] = {}
+    code, output = run_main(tmp_path, capsys)
+    assert code == 0
+    assert "shared dates: 0, differences: 0" in output
+
+
+def test_main_lists_a_databricks_only_date_beyond_the_last_sql_server_date(
+    sides, monkeypatch, tmp_path, capsys
+):
+    later_day = date(2026, 9, 30)
+    sides["sql"] = {DAY_1: COUNTS_1}
+    fake_silver(monkeypatch, {DAY_1: COUNTS_1, later_day: COUNTS_2})
+    monkeypatch.setattr(reconcile, "databricks_counts", databricks_counts)
+    code, output = run_main(tmp_path, capsys)
+    assert code == 0
+    assert "only in Databricks: 2026-09-30" in output
+
+
+def test_main_prints_a_long_one_sided_list_as_a_count_and_the_first_few(sides, tmp_path, capsys):
+    old_days = [date(1996, 1, 1) + timedelta(days=n) for n in range(3000)]
+    sides["dbx"] = {DAY_1: COUNTS_1, **{day: COUNTS_2 for day in old_days}}
+    code, output = run_main(tmp_path, capsys)
+    assert code == 0
+    assert "only in Databricks: 3000 dates (1996-01-01 to 2004-03-18), first 5: " in output
+    assert "1996-01-05" in output
+    assert "1996-01-06" not in output
+    assert len(output.splitlines()) < 20
 
 
 def test_main_markdown_prints_the_table(sides, tmp_path, capsys):

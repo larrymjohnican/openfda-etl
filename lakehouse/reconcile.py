@@ -11,7 +11,7 @@ import argparse
 import os
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date
 from typing import NamedTuple
 
 from lakehouse import dbsql
@@ -138,17 +138,33 @@ def sqlserver_counts(host: str, password: str) -> dict[date, Counts]:
         connection.close()
 
 
-def databricks_counts(names: Names, first: date, last: date) -> dict[date, Counts]:
-    """Per-date counts from Databricks silver for every day from first to last.
+def databricks_counts(names: Names) -> dict[date, Counts]:
+    """Per-date counts from Databricks silver for every receivedate it holds.
 
-    Silver also holds old cases from the bulk files (receivedates back to 1996), so asking
-    for every date would list thousands of days SQL Server never had. The caller passes
-    SQL Server's first and last date; a day silver has inside that range and SQL Server
-    lacks still shows up as "only in Databricks".
+    Two reads: first the distinct dates, then the counts for exactly those dates
+    (silver_counts_sql needs a date list). Every date is compared, so a day that only
+    silver has is never dropped quietly; format_report keeps a long list short.
     """
-    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    events = names.table("silver", "adverse_events")
+    date_rows = dbsql.query(f"SELECT DISTINCT receivedate FROM {events} WHERE receivedate IS NOT NULL")
+    days = sorted(row[0] for row in date_rows)
+    if not days:
+        return {}
     rows = dbsql.query(silver_counts_sql(names, days))
     return {day: Counts(int(r), int(d), int(x)) for day, r, d, x in rows}
+
+
+def _one_sided_text(days: list[date], show: int = 5) -> str:
+    """The dates only one side has: all of them if few, else a count and the first few.
+
+    Silver holds old cases back to 1996, so this list can be thousands of dates long.
+    """
+    if not days:
+        return "none"
+    if len(days) <= show:
+        return ", ".join(day.isoformat() for day in days)
+    first_few = ", ".join(day.isoformat() for day in days[:show])
+    return f"{len(days)} dates ({days[0].isoformat()} to {days[-1].isoformat()}), first {show}: {first_few}"
 
 
 def format_report(report: Report) -> str:
@@ -164,16 +180,19 @@ def format_report(report: Report) -> str:
         )
     lines.append("")
     lines.append(f"shared dates: {len(report.shared)}, differences: {len(report.differences)}")
-    lines.append("only in SQL Server: " + (", ".join(d.isoformat() for d in report.only_sql) or "none"))
-    lines.append("only in Databricks: " + (", ".join(d.isoformat() for d in report.only_dbx) or "none"))
+    lines.append("only in SQL Server: " + _one_sided_text(report.only_sql))
+    lines.append("only in Databricks: " + _one_sided_text(report.only_dbx))
     return "\n".join(lines)
 
 
-def _hide(text: str, password: str | None) -> str:
-    """Replace the password, plain or brace-escaped, so an error message can't leak it."""
-    if not password:
-        return text
-    return text.replace(password, "***").replace(password.replace("}", "}}"), "***")
+def _fail(what: str, error: Exception) -> int:
+    """Print which step failed and the kind of error, never the error's own text.
+
+    The text of a pyodbc error can hold the connection string, password included, so
+    only the exception type is shown.
+    """
+    print(f"error: {what} failed ({type(error).__name__})", file=sys.stderr)
+    return 2
 
 
 def main(argv: list[str]) -> int:
@@ -186,25 +205,31 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--markdown", action="store_true", help="print the table as Markdown")
     args = parser.parse_args(argv)
 
-    password = None
     try:
         names = Names(args.catalog, args.schema_prefix)
+    except ValueError as error:  # the message only repeats the bad name
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    try:
         password = read_env_value(args.env_file, "FDA_DB_PASSWORD")
+    except KeyError:
+        print(f"error: FDA_DB_PASSWORD not found in {args.env_file}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"error: cannot read {args.env_file} ({type(error).__name__})", file=sys.stderr)
+        return 2
+    # Any failure on either side is exit code 2, so each read catches everything.
+    try:
         host = args.sql_host or os.environ.get("FDA_DB_HOST") or find_sqlserver_host()
         sql = sqlserver_counts(host, password)
-        if not sql:
-            raise RuntimeError("SQL Server has no reports to compare")
-        dbx = databricks_counts(names, min(sql), max(sql))
-        report = compare(sql, dbx)
-        if not report.shared:
-            raise RuntimeError("no shared dates between SQL Server and Databricks")
-    except KeyError as error:
-        print(f"error: {error.args[0]} not found in {args.env_file}", file=sys.stderr)
-        return 2
-    except Exception as error:  # noqa: BLE001  any failure on either side is exit code 2
-        print(f"error: {type(error).__name__}: {_hide(str(error), password)}", file=sys.stderr)
-        return 2
+    except Exception as error:  # noqa: BLE001
+        return _fail("reading SQL Server", error)
+    try:
+        dbx = databricks_counts(names)
+    except Exception as error:  # noqa: BLE001
+        return _fail("reading Databricks", error)
 
+    report = compare(sql, dbx)
     print(to_markdown(report) if args.markdown else format_report(report))
     return 1 if report.differences else 0
 
