@@ -95,23 +95,80 @@ def test_the_four_views_are_four_pages(spec):
     assert all(p["pageType"] == "PAGE_TYPE_CANVAS" and p["layoutVersion"] == "GRID_V1" for p in spec["pages"])
 
 
-def test_reactions_page_has_a_drug_filter(spec):
-    page = spec["pages"][1]
-    types = [item["widget"]["spec"]["widgetType"] for item in page["layout"] if "spec" in item["widget"]]
-    assert "filter-single-select" in types
+def bindings(spec, page_index):
+    """For each data widget on a page: (widget type, dataset name, fields it selects)."""
+    result = []
+    for item in spec["pages"][page_index]["layout"]:
+        widget = item["widget"]
+        for query in widget.get("queries", []):
+            fields = {f["name"] for f in query["query"].get("fields", [])}
+            result.append((widget["spec"]["widgetType"], query["query"]["datasetName"], fields))
+    return result
 
 
-def test_weekly_page_labels_partial_weeks(spec):
-    weekly_ds = next(n for n, sql in dashboard.dataset_queries(spec) if quality.WEEKLY in dashboard.tables_read(sql))
-    sql = dict(dashboard.dataset_queries(spec))[weekly_ds]
-    assert "partial" in sql
+def test_top_drugs_page_charts_reports_per_drug(spec):
+    found = bindings(spec, 0)
+    assert ("bar", "ds_top_drugs", {"drug_name", "sum(reports)"}) in found
+    assert any(kind == "table" and dataset == "ds_top_drugs" for kind, dataset, _ in found)
 
 
-def test_serious_outcomes_page_shows_the_minimum_report_count(spec):
-    page_widgets = [item["widget"] for item in spec["pages"][3]["layout"]]
-    counters = [w for w in page_widgets if w.get("spec", {}).get("widgetType") == "counter"]
-    assert counters
-    assert "minimum" in json.dumps(counters).lower()
+def test_reactions_page_has_a_drug_filter_and_a_reaction_table(spec):
+    found = bindings(spec, 1)
+    assert ("filter-single-select", "ds_drug_reactions", {"drug_name"}) in found
+    assert ("table", "ds_drug_reactions", {"reaction", "sum(report_count)"}) in found
+
+
+def test_weekly_page_charts_reports_and_serious_share_by_labeled_week(spec):
+    found = bindings(spec, 2)
+    assert ("bar", "ds_weekly", {"week_label", "week_kind", "sum(reports)"}) in found
+    assert ("bar", "ds_weekly", {"week_label", "week_kind", "avg(serious_share)"}) in found
+    tables = [fields for kind, dataset, fields in found if kind == "table" and dataset == "ds_weekly"]
+    assert tables
+    assert "is_full_week" in tables[0]
+
+
+def test_the_weekly_dataset_labels_partial_weeks(spec):
+    sql = dict(dashboard.dataset_queries(spec))["ds_weekly"]
+    assert "is_full_week" in sql
+    assert "partial week" in sql
+    assert "(partial, " in sql
+
+
+def test_serious_outcomes_page_has_rates_and_the_minimum_report_count(spec):
+    found = bindings(spec, 3)
+    assert ("counter", "ds_serious", {"min(min_reports_shown)"}) in found
+    rates = {"avg(serious_rate)", "avg(death_rate)", "avg(hospitalization_rate)"}
+    assert any(kind == "bar" and dataset == "ds_serious" and rates <= fields for kind, dataset, fields in found)
+    assert any(kind == "table" and dataset == "ds_serious" for kind, dataset, _ in found)
+
+
+def test_every_dataset_feeds_a_widget(spec):
+    # The live check runs every dataset, so an unused one would pass for nothing.
+    used = {query["query"]["datasetName"] for widget in charts(spec) for query in widget["queries"]}
+    assert used == {d["name"] for d in spec["datasets"]}
+
+
+def test_the_minimum_report_count_is_taken_over_the_drugs_shown(spec):
+    # The counter must show the fewest reports among the rows the page displays. MIN(...)
+    # OVER () ran before LIMIT, so it also counted drugs that were cut off.
+    import sqlite3
+
+    sql = dict(dashboard.dataset_queries(spec))["ds_serious"]
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE serious_outcomes_by_drug (drug_name, reports, serious_reports, death_reports, "
+        "hospitalization_reports, serious_rate, death_rate, hospitalization_rate)"
+    )
+    for index in range(16):  # 16 drugs with 100 to 115 reports: the top 15 start at 101
+        connection.execute(
+            "INSERT INTO serious_outcomes_by_drug VALUES (?, ?, 1, 0, 0, 0.5, 0.0, 0.0)",
+            (f"DRUG{index}", 100 + index),
+        )
+    cursor = connection.execute(sql)
+    columns = [d[0] for d in cursor.description]
+    rows = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
+    assert len(rows) == 15
+    assert {row["min_reports_shown"] for row in rows} == {min(row["reports"] for row in rows)} == {101}
 
 
 def test_text_has_no_em_dashes():
@@ -148,6 +205,25 @@ def test_the_bundle_resource_points_at_the_file_and_gold():
 def test_tables_read_finds_from_and_join_and_subqueries():
     sql = "SELECT a FROM t1 JOIN t2 ON 1=1 WHERE x IN (SELECT x FROM t3)"
     assert dashboard.tables_read(sql) == ["t1", "t2", "t3"]
+
+
+QUOTED_JOIN = "SELECT a FROM weekly_trends JOIN `other`.`silver`.`events` ON 1 = 1"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        QUOTED_JOIN,
+        'SELECT a FROM "weekly_trends"',
+        "SELECT a FROM weekly_trends, serious_outcomes_by_drug",
+    ],
+)
+def test_table_references_the_matcher_cannot_read_are_refused(sql):
+    # Skipping them silently would let a query read outside gold and pass the other tests.
+    with pytest.raises(ValueError, match="unsupported table reference"):
+        dashboard.tables_read(sql)
+    with pytest.raises(ValueError, match="unsupported table reference"):
+        dashboard.qualify(sql, Names("workspace", "crew_t7_"))
 
 
 def test_qualify_puts_catalog_and_gold_schema_in_front_of_each_table():

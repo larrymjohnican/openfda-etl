@@ -10,9 +10,25 @@ from collections.abc import Callable
 
 from lakehouse.config import Names
 
-# A table name is whatever follows FROM or JOIN. The dashboard queries are written by
-# hand in this repo and use no table functions, so this plain pattern is enough.
-_TABLE = re.compile(r"\b(FROM|JOIN)\s+([A-Za-z_][\w.]*)", re.IGNORECASE)
+# A table reference is whatever follows FROM or JOIN, up to a space, bracket or comma. A
+# subquery (FROM followed by a bracket) does not match: its own FROM is found instead.
+# The optional last group catches a comma, which would hide a second table (FROM a, b).
+_REFERENCE = re.compile(r"\b(FROM|JOIN)\s+([^\s(),;]+)(\s*,)?", re.IGNORECASE)
+# The only references this module can read and rewrite: plain, unquoted, optionally dotted.
+_PLAIN_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
+
+
+def _plain_table(match: re.Match) -> str:
+    """The table name in a FROM or JOIN match, or ValueError when it is not a plain name.
+
+    Quoted names and comma joins would be skipped by a simpler pattern, and a query
+    could then read a table outside gold without any test noticing. Refusing them is
+    safer than guessing.
+    """
+    name = match.group(2)
+    if match.group(3) or not _PLAIN_NAME.match(name):
+        raise ValueError(f"unsupported table reference: {match.group(0).strip()!r}")
+    return name
 
 
 def dataset_queries(spec: dict) -> list[tuple[str, str]]:
@@ -22,12 +38,12 @@ def dataset_queries(spec: dict) -> list[tuple[str, str]]:
 
 def tables_read(sql: str) -> list[str]:
     """Table names the query reads, in order of appearance."""
-    return [match.group(2) for match in _TABLE.finditer(sql)]
+    return [_plain_table(match) for match in _REFERENCE.finditer(sql)]
 
 
 def qualify(sql: str, names: Names) -> str:
     """The same query with each bare table name replaced by its full gold name."""
-    return _TABLE.sub(lambda m: f"{m.group(1)} {names.table('gold', m.group(2))}", sql)
+    return _REFERENCE.sub(lambda m: f"{m.group(1)} {names.table('gold', _plain_table(m))}", sql)
 
 
 def check_datasets(spec: dict, names: Names, run_query: Callable[[str], list[tuple]]) -> list[str]:

@@ -40,9 +40,8 @@
         "SELECT drug_name, reports, serious_reports, death_reports, hospitalization_reports, ",
         "serious_rate, death_rate, hospitalization_rate, ",
         "MIN(reports) OVER () AS min_reports_shown ",
-        "FROM serious_outcomes_by_drug ",
-        "ORDER BY reports DESC, drug_name ",
-        "LIMIT 15"
+        "FROM (SELECT * FROM serious_outcomes_by_drug ORDER BY reports DESC, drug_name LIMIT 15) ",
+        "ORDER BY reports DESC, drug_name"
       ]
     }
   ],
