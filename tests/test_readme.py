@@ -196,6 +196,16 @@ def test_the_drug_name_limit_describes_the_active_substance_rule():
     assert "product name" in limits
 
 
+def test_the_deploy_step_says_the_prefix_goes_on_schema_names_and_shows_a_real_prod_name():
+    from lakehouse.config import PROD
+
+    text = section()
+    run_it = text[text.index("### Run it") : text.index("### Design decisions")]
+    assert "prefixes the schema names" in run_it
+    assert "tables get the" not in run_it
+    assert PROD.table("silver", "adverse_events") in run_it
+
+
 def test_the_reconciliation_step_lists_the_odbc_driver_it_needs_on_the_host():
     text = section()
     run_it = text[text.index("### Run it") : text.index("### Design decisions")]
