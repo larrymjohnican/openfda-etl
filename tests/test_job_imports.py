@@ -20,7 +20,7 @@ EXEC_LAUNCHER = (
 )
 
 
-@pytest.mark.parametrize("script", ["setup", "probe"])
+@pytest.mark.parametrize("script", ["setup", "probe", "land_api", "land_bulk"])
 def test_script_imports_lakehouse_when_run_with_exec(script, tmp_path):
     result = subprocess.run(
         [sys.executable, "-c", EXEC_LAUNCHER, str(JOBS_DIR / f"{script}.py"), "--catalog=Bad Name"],

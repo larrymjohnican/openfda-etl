@@ -55,6 +55,7 @@ def test_failed_api_probe_never_shows_the_key(monkeypatch, capsys, caplog):
     # requests fails, with the key inside the URL in the error text.
     def fake_load_api_key():
         common.use_api_key(SENTINEL)
+        return True
 
     class Response:
         status_code = 403
@@ -75,6 +76,13 @@ def test_failed_api_probe_never_shows_the_key(monkeypatch, capsys, caplog):
     assert "FAIL openfda api" in captured.out
     assert "PASS secret: secret openfda/api_key is present" in captured.out
     assert SENTINEL not in captured.out + captured.err + caplog.text
+
+
+def test_secret_check_fails_when_the_key_is_missing(monkeypatch):
+    # land_api may run keyless, but the probe exists to prove the secret works.
+    monkeypatch.setattr(probe, "load_api_key", lambda: False)
+    with pytest.raises(RuntimeError, match="openfda/api_key"):
+        probe.check_secret()
 
 
 def test_dependency_check_names_the_four_packages():
