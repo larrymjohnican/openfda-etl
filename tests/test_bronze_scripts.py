@@ -65,7 +65,11 @@ def fakes(tmp_path):
     return run
 
 
-@pytest.mark.parametrize("script", [LAND, RERUN])
+RESCUE = SCRIPTS / "check_bronze_rescue.sh"
+EXTRA_NAME = "2026-09-27.jsonl.gz"
+
+
+@pytest.mark.parametrize("script", [LAND, RERUN, RESCUE])
 def test_scripts_are_executable(script):
     assert script.stat().st_mode & 0o111
 
@@ -184,3 +188,51 @@ def test_rerun_check_matches_the_file_name_literally(fakes):
     assert queries
     assert all("LIKE" not in query.upper() for query in queries)
     assert all("endswith(_source_file, '/incoming/api/a_b.jsonl.gz')" in query for query in queries)
+
+
+# check_bronze_rescue.sh asks one question per fixture report, in report id order. Each
+# answer is "<drug name>|<rescued crewtestfield value>" read from the same stored row.
+RESCUE_OK = ["CREWTESTDRUG A|unknown to openFDA", "CREWTESTDRUG C|also unknown"]
+
+
+def test_rescue_check_passes_when_each_report_keeps_its_drug_and_rescued_field(fakes):
+    result = fakes(RESCUE, "crew_t3_", EXTRA_NAME, query_answers=RESCUE_OK)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_rescue_check_asks_for_each_report_by_id_in_the_named_file_and_parses_the_rescue(fakes):
+    fakes(RESCUE, "crew_t3_", EXTRA_NAME, query_answers=RESCUE_OK)
+
+    queries = [line for line in fakes.calls() if line.startswith("dbsql")]
+    assert len(queries) == 2
+    for query, report_id in zip(queries, ["99900001", "99900002"], strict=True):
+        assert f"safetyreportid = '{report_id}'" in query
+        assert f"endswith(_source_file, '/incoming/api/{EXTRA_NAME}')" in query
+        assert "get_json_object(_rescued_data, '$.patient.drug[0].crewtestfield')" in query
+        assert "patient.drug[0].medicinalproduct" in query
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        ["CREWTESTDRUG A", "CREWTESTDRUG C|also unknown"],  # nothing rescued for report 1
+        ["CREWTESTDRUG A|unknown to openFDA", "CREWTESTDRUG C"],  # nothing rescued for report 2
+        ["CREWTESTDRUG A|wrong value", "CREWTESTDRUG C|also unknown"],  # some other rescued value
+        ["CREWTESTDRUG X|unknown to openFDA", "CREWTESTDRUG C|also unknown"],  # drug not on that row
+        ["NULL", "NULL"],  # the rows are not there
+    ],
+)
+def test_rescue_check_fails_when_the_stored_row_differs(fakes, answers):
+    result = fakes(RESCUE, "crew_t3_", EXTRA_NAME, query_answers=answers)
+
+    assert result.returncode != 0
+    assert "FAIL" in result.stderr
+
+
+@pytest.mark.parametrize("args", [("openfda_", EXTRA_NAME), ("crew_t3_", "a'b.jsonl.gz"), ("crew_t3_", "../x.jsonl.gz")])
+def test_rescue_check_refuses_bad_input_before_any_sql(fakes, args):
+    result = fakes(RESCUE, *args)
+
+    assert result.returncode != 0
+    assert fakes.calls() == []
