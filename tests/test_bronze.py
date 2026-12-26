@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from lakehouse import bronze
+from lakehouse.config import Names
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -35,3 +36,46 @@ def test_schema_hints_cover_silver_fields():
         "patient",
     ]:
         assert field in bronze.SCHEMA_HINTS
+
+
+def test_nothing_landed_returns_without_starting_a_stream(capsys):
+    # The /Volumes path does not exist on this machine, so nothing has "landed".
+    # spark=None proves the function never touches Spark in that case.
+    names = Names("workspace", "crew_none_")
+
+    bronze.run_bronze(None, names)
+
+    assert "nothing landed yet" in capsys.readouterr().out
+
+
+def test_has_landed_files_finds_gzip_files_in_subfolders(tmp_path):
+    assert not bronze.has_landed_files(str(tmp_path))
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api" / "notes.txt").write_text("not a data file")
+    assert not bronze.has_landed_files(str(tmp_path))
+    (tmp_path / "api" / "2026-09-26.jsonl.gz").write_bytes(b"")
+    assert bronze.has_landed_files(str(tmp_path))
+
+
+def test_reader_options_match_the_design():
+    names = Names("workspace", "crew_t3_")
+
+    options = bronze.reader_options(names)
+
+    assert options["cloudFiles.format"] == "json"
+    assert options["pathGlobFilter"] == "*.jsonl.gz"
+    assert options["cloudFiles.inferColumnTypes"] == "false"
+    assert options["cloudFiles.schemaEvolutionMode"] == "rescue"
+    assert options["cloudFiles.allowOverwrites"] == "true"
+    assert options["cloudFiles.schemaInference.sampleSize.numFiles"] == "5"
+    assert options["cloudFiles.schemaHints"] == bronze.SCHEMA_HINTS
+    assert options["cloudFiles.schemaLocation"].startswith(names.checkpoints_dir)
+
+
+def test_empty_batch_writes_nothing(spark):
+    # An empty micro-batch has no files, and "IN ()" is not valid SQL, so it is skipped.
+    # The names point nowhere: a write would fail, so reaching the end proves no write.
+    write = bronze.make_batch_writer(Names("workspace", "crew_none_"))
+    empty = spark.createDataFrame([], "_source_file string")
+
+    write(empty, 0)
