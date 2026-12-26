@@ -3,6 +3,8 @@
 The edge-case file has one report per case. Two source files are simulated by
 giving reports whose companynumb starts with "B-" a later file and ingest time.
 """
+import json
+from collections import Counter
 from pathlib import Path
 
 from pyspark.sql import functions as F
@@ -13,10 +15,15 @@ from lakehouse.silver import (
     RULE_MISSING_ID,
     latest_per_report,
     split_valid_rejected,
+    to_adverse_events,
+    to_event_drugs,
+    to_event_reactions,
 )
+from pipeline.validate import extract_drugs, extract_reactions, validate_reports
 
 FIXTURES = Path(__file__).parent / "fixtures"
 EDGE_CASES = FIXTURES / "silver" / "edge_cases.jsonl"
+API_SAMPLE = FIXTURES / "api_sample_2026-09-26.jsonl"
 
 
 def edge_case_bronze(spark):
@@ -80,3 +87,108 @@ def test_same_id_in_two_files_is_an_update(spark):
 
     winner = latest_per_report(valid).where(F.col("safetyreportid") == "update-1").collect()
     assert [(r._source_file, r.companynumb) for r in winner] == [("file_b.jsonl", "B-copy")]
+
+
+def sample_bronze(spark):
+    """The 50-report API sample with the lineage columns bronze would add."""
+    return (
+        spark.read.json(str(API_SAMPLE))
+        .withColumn("_source_file", F.lit("api_sample_2026-09-26.jsonl"))
+        .withColumn("_ingested_at", F.lit("2026-12-01 00:00:00").cast("timestamp"))
+    )
+
+
+def test_silver_matches_sql_server_extraction(spark):
+    """Silver must give the same rows the SQL Server path gets from the same reports."""
+    reports = [json.loads(line) for line in API_SAMPLE.read_text().splitlines()]
+    expected_reports = validate_reports(reports)
+    expected_drugs = Counter(
+        (d["safetyreportid"], d["medicinalproduct"], d["activesubstancename"],
+         d["drugcharacterization"], d["drugindication"])
+        for report in expected_reports
+        for d in extract_drugs(report)
+    )
+    expected_reactions = Counter(
+        (r["safetyreportid"], r["reactionmeddrapt"], r["reactionoutcome"])
+        for report in expected_reports
+        for r in extract_reactions(report)
+    )
+
+    valid, rejected = split_valid_rejected(sample_bronze(spark))
+    winners = latest_per_report(valid)
+
+    assert rejected.count() == len(reports) - len(expected_reports)
+    assert {r.safetyreportid for r in to_adverse_events(winners).collect()} == {
+        r["safetyreportid"] for r in expected_reports
+    }
+    assert Counter(
+        (r.safetyreportid, r.medicinalproduct, r.activesubstancename,
+         r.drugcharacterization, r.drugindication)
+        for r in to_event_drugs(winners).collect()
+    ) == expected_drugs
+    assert Counter(
+        (r.safetyreportid, r.reactionmeddrapt, r.reactionoutcome)
+        for r in to_event_reactions(winners).collect()
+    ) == expected_reactions
+    # The sample is non-trivial, so an empty-equals-empty pass can't happen.
+    assert sum(expected_drugs.values()) > 50
+    assert sum(expected_reactions.values()) > 50
+
+
+def edge_case_winners(spark):
+    valid, _ = split_valid_rejected(edge_case_bronze(spark))
+    return latest_per_report(valid)
+
+
+def test_report_without_patient_has_no_children(spark):
+    """No patient, patient.drug null and patient.drug [] must give zero children and no error."""
+    winners = edge_case_winners(spark).where(F.col("safetyreportid").isin("no-patient", "drug-null", "drug-empty"))
+
+    assert winners.count() == 3
+    assert to_adverse_events(winners).count() == 3
+    assert to_event_drugs(winners).count() == 0
+    assert to_event_reactions(winners).count() == 0
+
+
+def test_child_seq_and_missing_activesubstance(spark):
+    winners = edge_case_winners(spark).where(F.col("safetyreportid") == "two-drugs")
+
+    drugs = sorted(to_event_drugs(winners).collect(), key=lambda r: r.drug_seq)
+    assert [(r.drug_seq, r.medicinalproduct, r.activesubstancename) for r in drugs] == [
+        (0, "ASPIRIN", "ASPIRIN"),
+        (1, "MYSTERY PILL", None),
+    ]
+    assert [(r.drugcharacterization, r.drugindication) for r in drugs] == [("1", "PAIN"), ("2", None)]
+
+    reactions = sorted(to_event_reactions(winners).collect(), key=lambda r: r.reaction_seq)
+    assert [(r.reaction_seq, r.reactionmeddrapt, r.reactionoutcome) for r in reactions] == [
+        (0, "Nausea", "1"),
+        (1, "Headache", "6"),
+    ]
+
+
+def test_adverse_events_has_the_spec_columns(spark):
+    winners = edge_case_winners(spark).where(F.col("safetyreportid") == "two-drugs")
+    events = to_adverse_events(winners)
+
+    assert events.columns == [
+        "safetyreportid", "receivedate", "serious", "seriousnessdeath",
+        "seriousnesshospitalization", "primarysourcecountry", "patientonsetage",
+        "patientsex", "_source_file", "_ingested_at",
+    ]
+    assert dict(events.dtypes)["receivedate"] == "date"
+    row = events.collect()[0]
+    assert (row.receivedate.isoformat(), row.patientonsetage, row.patientsex) == ("2026-09-26", "57", "1")
+    assert (row.serious, row.seriousnessdeath, row.seriousnesshospitalization) == ("1", "2", "1")
+    assert row.primarysourcecountry == "US"
+
+
+def test_child_tables_have_the_spec_columns(spark):
+    winners = edge_case_winners(spark)
+    assert to_event_drugs(winners).columns == [
+        "safetyreportid", "drug_seq", "medicinalproduct", "activesubstancename",
+        "drugcharacterization", "drugindication",
+    ]
+    assert to_event_reactions(winners).columns == [
+        "safetyreportid", "reaction_seq", "reactionmeddrapt", "reactionoutcome",
+    ]

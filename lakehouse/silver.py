@@ -105,3 +105,53 @@ def latest_per_report(valid: DataFrame) -> DataFrame:
         .where(F.col("_rank") == 1)
         .drop("_rank")
     )
+
+
+def to_adverse_events(reports: DataFrame) -> DataFrame:
+    """The `adverse_events` table: one row per report, codes kept as raw strings.
+
+    Reports reaching this point passed the date rule, but try_to_date keeps the
+    function safe if it is ever called on something else.
+    """
+    return reports.select(
+        "safetyreportid",
+        F.try_to_date(F.col("receivedate"), "yyyyMMdd").alias("receivedate"),
+        "serious",
+        "seriousnessdeath",
+        "seriousnesshospitalization",
+        "primarysourcecountry",
+        F.col("patient.patientonsetage").alias("patientonsetage"),
+        F.col("patient.patientsex").alias("patientsex"),
+        "_source_file",
+        "_ingested_at",
+    )
+
+
+def to_event_drugs(reports: DataFrame) -> DataFrame:
+    """The `event_drugs` table: one row per entry of patient.drug.
+
+    posexplode numbers the entries from 0 and drops reports whose patient or
+    drug list is null or empty, so those reports simply have no drug rows.
+    """
+    drugs = reports.select("safetyreportid", F.posexplode(F.col("patient.drug")).alias("drug_seq", "drug"))
+    return drugs.select(
+        "safetyreportid",
+        "drug_seq",
+        F.col("drug.medicinalproduct").alias("medicinalproduct"),
+        F.col("drug.activesubstance.activesubstancename").alias("activesubstancename"),
+        F.col("drug.drugcharacterization").alias("drugcharacterization"),
+        F.col("drug.drugindication").alias("drugindication"),
+    )
+
+
+def to_event_reactions(reports: DataFrame) -> DataFrame:
+    """The `event_reactions` table: one row per entry of patient.reaction."""
+    reactions = reports.select(
+        "safetyreportid", F.posexplode(F.col("patient.reaction")).alias("reaction_seq", "reaction")
+    )
+    return reactions.select(
+        "safetyreportid",
+        "reaction_seq",
+        F.col("reaction.reactionmeddrapt").alias("reactionmeddrapt"),
+        F.col("reaction.reactionoutcome").alias("reactionoutcome"),
+    )
