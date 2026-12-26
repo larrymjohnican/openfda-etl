@@ -1,4 +1,5 @@
 """Bronze helpers: lineage columns, the per-file replace condition, schema hints."""
+import json
 from pathlib import Path
 
 from pyspark.sql import functions as F
@@ -124,6 +125,37 @@ def test_extra_field_fixture_has_two_reports_with_an_unknown_drug_field(spark):
     assert extra.where("patient.drug[0].crewtestfield IS NULL").count() == 0
     assert "crewtestfield" not in sample.schema.simpleString()
     assert extra.select("safetyreportid", "receivedate", "patient.reaction").count() == 2
+
+
+def test_the_only_field_bronze_rescues_from_the_fixture_is_crewtestfield(spark):
+    # Auto Loader rescues whatever the pinned schema does not name. So for each fixture
+    # report, the keys the pinned schema lacks are exactly what _rescued_data will hold.
+    # Not just "non-null": it must be crewtestfield, with the value the fixture carries.
+    pinned_drug = _hint_schema()["patient"].dataType["drug"].dataType.elementType
+    reports = [json.loads(line) for line in (FIXTURES / "bronze" / "extra_field.jsonl").read_text().splitlines()]
+
+    rescued = []
+    for report in reports:
+        for drug in report["patient"]["drug"]:
+            for key in set(drug) - set(pinned_drug.fieldNames()):
+                rescued.append((report["safetyreportid"], key, drug[key]))
+
+    assert rescued == [
+        ("99900001", "crewtestfield", "unknown to openFDA"),
+        ("99900002", "crewtestfield", "also unknown"),
+    ]
+
+    # The same reports stay usable by silver: known drug fields still read through the
+    # pinned schema, next to the field that will be rescued.
+    read = spark.read.schema(_hint_schema()).json(str(FIXTURES / "bronze" / "extra_field.jsonl"))
+    drugs = read.select(F.explode("patient.drug").alias("d")).select(
+        "d.medicinalproduct", "d.activesubstance.activesubstancename", "d.drugcharacterization"
+    )
+    assert sorted(map(tuple, drugs.collect())) == [
+        ("CREWTESTDRUG A", "CREWTESTDRUG A", "1"),
+        ("CREWTESTDRUG B", "CREWTESTDRUG B", "2"),
+        ("CREWTESTDRUG C", "CREWTESTDRUG C", "1"),
+    ]
 
 
 def test_nothing_landed_returns_without_starting_a_stream(capsys):
