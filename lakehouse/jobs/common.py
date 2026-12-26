@@ -108,15 +108,28 @@ def use_api_key(key: str) -> None:
         handler.addFilter(RedactingFilter(key))
 
 
-def load_api_key() -> None:
-    """Read secret openfda/api_key from Databricks and call use_api_key with it."""
-    # dbutils exists only on Databricks, so import it here, never at the top.
-    from databricks.sdk.runtime import dbutils
+def load_api_key(dbutils=None) -> bool:
+    """Read secret openfda/api_key and call use_api_key with it; say whether it was there.
 
-    key = dbutils.secrets.get("openfda", "api_key")
+    A missing or empty secret returns False, and the caller runs without a key (openFDA
+    allows that, with a lower rate limit and smaller pages). `dbutils` is a parameter so
+    tests can pass a fake; by default it is the real one, which exists only on Databricks.
+    """
+    if dbutils is None:
+        from databricks.sdk.runtime import dbutils
+
+    try:
+        key = dbutils.secrets.get("openfda", "api_key")
+    except Exception:  # noqa: BLE001  a missing scope or secret is an error of many types
+        key = ""
     if not key:
-        raise RuntimeError("secret openfda/api_key is empty")
+        # Keyless must really be keyless: pipeline.ingest runs load_dotenv() on import,
+        # so a key from a .env file or the environment may already be set. Drop it,
+        # rather than send a credential this job did not choose and cannot hide.
+        os.environ.pop("OPENFDA_API_KEY", None)
+        return False
     use_api_key(key)
+    return True
 
 
 def run_entry(main, argv: list[str]) -> None:

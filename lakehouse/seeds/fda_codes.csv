@@ -1,0 +1,17 @@
+field,code,label
+patientsex,0,Unknown
+patientsex,1,Male
+patientsex,2,Female
+serious,1,"The adverse event resulted in death, a life threatening condition, hospitalization, disability, congenital anomaly, or other serious condition"
+serious,2,The adverse event did not result in any of the above
+seriousnessdeath,1,"This value is 1 if the adverse event resulted in death, and absent otherwise"
+seriousnesshospitalization,1,"This value is 1 if the adverse event resulted in a hospitalization, and absent otherwise"
+drugcharacterization,1,Suspect (the drug was considered by the reporter to be the cause)
+drugcharacterization,2,Concomitant (the drug was reported as being taken along with the suspect drug)
+drugcharacterization,3,Interacting (the drug was considered by the reporter to have interacted with the suspect drug)
+reactionoutcome,1,Recovered/resolved
+reactionoutcome,2,Recovering/resolving
+reactionoutcome,3,Not recovered/not resolved
+reactionoutcome,4,Recovered/resolved with sequelae (consequent health issues)
+reactionoutcome,5,Fatal
+reactionoutcome,6,Unknown
