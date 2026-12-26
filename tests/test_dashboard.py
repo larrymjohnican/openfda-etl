@@ -203,6 +203,67 @@ def test_each_page_row_fills_the_twelve_column_grid(spec):
         assert all(width == 12 for width in rows.values()), (page["name"], rows)
 
 
+# ---- sort order and header size (spec 10, F1) -------------------------------------
+
+SORTS_DATABRICKS_KNOWS = {"alphabetical", "custom-order", "x", "x-reversed", "y", "y-reversed"}
+
+
+def sorts(node):
+    """Every "sort" object anywhere in the JSON, so a new chart cannot hide one."""
+    if isinstance(node, dict):
+        if "sort" in node:
+            yield node["sort"]
+        for value in node.values():
+            yield from sorts(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from sorts(value)
+
+
+def test_top_n_bars_sort_largest_first(spec):
+    # The drug is on the y axis and the measure on x, so "x-reversed" runs the drugs from
+    # the most reports down. Without a sort the order is whatever the query returned.
+    checked = set()
+    for widget in charts(spec):
+        encodings = widget["spec"]["encodings"]
+        if widget["spec"]["widgetType"] != "bar":
+            continue
+        for axis in ("x", "y"):
+            if encodings.get(axis, {}).get("fieldName") == "drug_name":
+                checked.add(widget["name"])
+                assert encodings[axis]["scale"].get("sort") == {"by": "x-reversed"}, widget["name"]
+    assert checked == {"top-drugs-bar", "serious-rates-bar"}
+
+
+def test_every_sort_is_one_databricks_knows(spec):
+    found = list(sorts(spec))
+    assert found
+    assert {s["by"] for s in found} <= SORTS_DATABRICKS_KNOWS
+
+
+def test_page_headers_are_at_least_three_rows_high(spec):
+    for page in spec["pages"]:
+        headers = [
+            item for item in page["layout"] if item["position"]["y"] == 0 and "multilineTextboxSpec" in item["widget"]
+        ]
+        assert len(headers) == 1, page["name"]
+        assert headers[0]["position"]["height"] >= 3, page["name"]
+
+
+def test_widgets_on_a_page_do_not_overlap(spec):
+    for page in spec["pages"]:
+        boxes = [(item["widget"]["name"], item["position"]) for item in page["layout"]]
+        for index, (name, a) in enumerate(boxes):
+            for other, b in boxes[index + 1 :]:
+                apart = (
+                    a["x"] + a["width"] <= b["x"]
+                    or b["x"] + b["width"] <= a["x"]
+                    or a["y"] + a["height"] <= b["y"]
+                    or b["y"] + b["height"] <= a["y"]
+                )
+                assert apart, f"{page['name']}: {name} overlaps {other}"
+
+
 # ---- the bundle resource ---------------------------------------------------------
 
 

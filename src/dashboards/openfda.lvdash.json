@@ -61,7 +61,7 @@
               ]
             }
           },
-          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+          "position": {"x": 0, "y": 0, "width": 12, "height": 3}
         },
         {
           "widget": {
@@ -90,14 +90,14 @@
                 },
                 "y": {
                   "fieldName": "drug_name",
-                  "scale": {"type": "categorical", "sort": {"by": "value"}},
+                  "scale": {"type": "categorical", "sort": {"by": "x-reversed"}},
                   "displayName": "Drug"
                 }
               },
               "frame": {"showTitle": true, "title": "Reports per suspect drug (top 20)"}
             }
           },
-          "position": {"x": 0, "y": 2, "width": 8, "height": 9}
+          "position": {"x": 0, "y": 3, "width": 8, "height": 9}
         },
         {
           "widget": {
@@ -129,7 +129,7 @@
               "frame": {"showTitle": true, "title": "The same drugs, as numbers"}
             }
           },
-          "position": {"x": 8, "y": 2, "width": 4, "height": 9}
+          "position": {"x": 8, "y": 3, "width": 4, "height": 9}
         }
       ]
     },
@@ -150,7 +150,7 @@
               ]
             }
           },
-          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+          "position": {"x": 0, "y": 0, "width": 12, "height": 3}
         },
         {
           "widget": {
@@ -176,7 +176,7 @@
               "frame": {"showTitle": true, "title": "Drug"}
             }
           },
-          "position": {"x": 0, "y": 2, "width": 4, "height": 2}
+          "position": {"x": 0, "y": 3, "width": 4, "height": 2}
         },
         {
           "widget": {
@@ -187,7 +187,7 @@
               ]
             }
           },
-          "position": {"x": 4, "y": 2, "width": 8, "height": 2}
+          "position": {"x": 4, "y": 3, "width": 8, "height": 2}
         },
         {
           "widget": {
@@ -218,7 +218,7 @@
               "frame": {"showTitle": true, "title": "Most reported reactions"}
             }
           },
-          "position": {"x": 0, "y": 4, "width": 12, "height": 8}
+          "position": {"x": 0, "y": 5, "width": 12, "height": 8}
         }
       ]
     },
@@ -239,7 +239,7 @@
               ]
             }
           },
-          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+          "position": {"x": 0, "y": 0, "width": 12, "height": 4}
         },
         {
           "widget": {
@@ -287,7 +287,7 @@
               "frame": {"showTitle": true, "title": "Reports per week"}
             }
           },
-          "position": {"x": 0, "y": 2, "width": 6, "height": 7}
+          "position": {"x": 0, "y": 4, "width": 6, "height": 7}
         },
         {
           "widget": {
@@ -336,7 +336,7 @@
               "frame": {"showTitle": true, "title": "Share of reports that are serious"}
             }
           },
-          "position": {"x": 6, "y": 2, "width": 6, "height": 7}
+          "position": {"x": 6, "y": 4, "width": 6, "height": 7}
         },
         {
           "widget": {
@@ -380,7 +380,7 @@
               "frame": {"showTitle": true, "title": "Every week in the window"}
             }
           },
-          "position": {"x": 0, "y": 9, "width": 12, "height": 7}
+          "position": {"x": 0, "y": 11, "width": 12, "height": 7}
         }
       ]
     },
@@ -401,7 +401,7 @@
               ]
             }
           },
-          "position": {"x": 0, "y": 0, "width": 12, "height": 2}
+          "position": {"x": 0, "y": 0, "width": 12, "height": 4}
         },
         {
           "widget": {
@@ -435,7 +435,7 @@
               }
             }
           },
-          "position": {"x": 0, "y": 2, "width": 4, "height": 4}
+          "position": {"x": 0, "y": 4, "width": 4, "height": 4}
         },
         {
           "widget": {
@@ -446,7 +446,7 @@
               ]
             }
           },
-          "position": {"x": 4, "y": 2, "width": 8, "height": 4}
+          "position": {"x": 4, "y": 4, "width": 8, "height": 4}
         },
         {
           "widget": {
@@ -481,7 +481,7 @@
                 },
                 "y": {
                   "fieldName": "drug_name",
-                  "scale": {"type": "categorical"},
+                  "scale": {"type": "categorical", "sort": {"by": "x-reversed"}},
                   "displayName": "Drug"
                 }
               },
@@ -489,7 +489,7 @@
               "frame": {"showTitle": true, "title": "Outcome rates per drug"}
             }
           },
-          "position": {"x": 0, "y": 6, "width": 12, "height": 9}
+          "position": {"x": 0, "y": 8, "width": 12, "height": 9}
         },
         {
           "widget": {
@@ -525,7 +525,7 @@
               "frame": {"showTitle": true, "title": "Counts behind the rates"}
             }
           },
-          "position": {"x": 0, "y": 15, "width": 12, "height": 7}
+          "position": {"x": 0, "y": 17, "width": 12, "height": 7}
         }
       ]
     }
