@@ -33,7 +33,8 @@ def check_dependencies() -> str:
 
 def check_secret() -> str:
     # The key goes into the environment for pipeline.ingest and is hidden from all output.
-    load_api_key()
+    if not load_api_key():
+        raise RuntimeError("secret openfda/api_key is missing or empty")
     return "secret openfda/api_key is present"
 
 
