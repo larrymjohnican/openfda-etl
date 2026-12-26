@@ -39,7 +39,7 @@
         "serious_rate, death_rate, hospitalization_rate, ",
         "MIN(reports) OVER () AS min_reports_shown ",
         "FROM (SELECT * FROM serious_outcomes_by_drug ORDER BY reports DESC, drug_name LIMIT 15) ",
-        "ORDER BY reports DESC, drug_name"
+        "ORDER BY serious_rate DESC, drug_name"
       ]
     }
   ],
@@ -442,7 +442,7 @@
             "name": "serious-note",
             "multilineTextboxSpec": {
               "lines": [
-                "The 15 drugs with the most reports. Serious means the report marks any serious outcome; death and hospitalization are counted separately and can overlap."
+                "The 15 drugs with the most reports, from the highest serious rate down. The death and hospitalization rates are in the table below. Serious means the report marks any serious outcome; serious, death and hospitalization are counted separately and can overlap."
               ]
             }
           },
@@ -458,9 +458,7 @@
                   "datasetName": "ds_serious",
                   "fields": [
                     {"name": "drug_name", "expression": "`drug_name`"},
-                    {"name": "avg(serious_rate)", "expression": "AVG(`serious_rate`)"},
-                    {"name": "avg(death_rate)", "expression": "AVG(`death_rate`)"},
-                    {"name": "avg(hospitalization_rate)", "expression": "AVG(`hospitalization_rate`)"}
+                    {"name": "avg(serious_rate)", "expression": "AVG(`serious_rate`)"}
                   ],
                   "disaggregated": false
                 }
@@ -473,11 +471,8 @@
                 "x": {
                   "scale": {"type": "quantitative", "domainMin": 0, "domainMax": 1},
                   "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 0}},
-                  "fields": [
-                    {"fieldName": "avg(serious_rate)", "displayName": "Serious"},
-                    {"fieldName": "avg(death_rate)", "displayName": "Death"},
-                    {"fieldName": "avg(hospitalization_rate)", "displayName": "Hospitalization"}
-                  ]
+                  "fieldName": "avg(serious_rate)",
+                  "displayName": "Serious rate"
                 },
                 "y": {
                   "fieldName": "drug_name",
@@ -485,8 +480,7 @@
                   "displayName": "Drug"
                 }
               },
-              "mark": {"layout": "group"},
-              "frame": {"showTitle": true, "title": "Outcome rates per drug"}
+              "frame": {"showTitle": true, "title": "Serious rate per drug"}
             }
           },
           "position": {"x": 0, "y": 8, "width": 12, "height": 9}
@@ -503,8 +497,11 @@
                     {"name": "drug_name", "expression": "`drug_name`"},
                     {"name": "reports", "expression": "`reports`"},
                     {"name": "serious_reports", "expression": "`serious_reports`"},
+                    {"name": "serious_rate", "expression": "`serious_rate`"},
                     {"name": "death_reports", "expression": "`death_reports`"},
-                    {"name": "hospitalization_reports", "expression": "`hospitalization_reports`"}
+                    {"name": "death_rate", "expression": "`death_rate`"},
+                    {"name": "hospitalization_reports", "expression": "`hospitalization_reports`"},
+                    {"name": "hospitalization_rate", "expression": "`hospitalization_rate`"}
                   ],
                   "disaggregated": true
                 }
@@ -518,11 +515,26 @@
                   {"fieldName": "drug_name", "displayName": "Drug"},
                   {"fieldName": "reports", "displayName": "Reports"},
                   {"fieldName": "serious_reports", "displayName": "Serious"},
+                  {
+                    "fieldName": "serious_rate",
+                    "displayName": "Serious rate",
+                    "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 1}}
+                  },
                   {"fieldName": "death_reports", "displayName": "Death"},
-                  {"fieldName": "hospitalization_reports", "displayName": "Hospitalization"}
+                  {
+                    "fieldName": "death_rate",
+                    "displayName": "Death rate",
+                    "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 1}}
+                  },
+                  {"fieldName": "hospitalization_reports", "displayName": "Hospitalization"},
+                  {
+                    "fieldName": "hospitalization_rate",
+                    "displayName": "Hospitalization rate",
+                    "format": {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 1}}
+                  }
                 ]
               },
-              "frame": {"showTitle": true, "title": "Counts behind the rates"}
+              "frame": {"showTitle": true, "title": "Counts and rates"}
             }
           },
           "position": {"x": 0, "y": 17, "width": 12, "height": 7}
