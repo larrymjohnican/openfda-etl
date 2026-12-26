@@ -255,7 +255,7 @@ databricks secrets put-secret openfda api_key --profile openfda     # prompts fo
 pip install -r requirements-dev.txt                                 # the Spark tests also need Java 21
 ```
 
-Deploy the bundle. Without `-t`, the bundle goes to the `dev` target and its tables get the `dev_` prefix. `-t prod` uses the `openfda_` prefix. After the first deploy, CI deploys prod on every merge to master.
+Deploy the bundle. Without `-t`, the bundle goes to the `dev` target, which prefixes the schema names with `dev_`. `-t prod` prefixes them with `openfda_`, so a prod table is, for example, `workspace.openfda_silver.adverse_events`. After the first deploy, CI deploys prod on every merge to master.
 
 ```bash
 databricks bundle deploy -t prod --profile openfda
