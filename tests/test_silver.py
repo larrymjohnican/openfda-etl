@@ -14,6 +14,7 @@ from lakehouse.silver import (
     RULE_DUPLICATE,
     RULE_MISSING_ID,
     latest_per_report,
+    load_fda_codes,
     split_valid_rejected,
     to_adverse_events,
     to_event_drugs,
@@ -24,6 +25,7 @@ from pipeline.validate import extract_drugs, extract_reactions, validate_reports
 FIXTURES = Path(__file__).parent / "fixtures"
 EDGE_CASES = FIXTURES / "silver" / "edge_cases.jsonl"
 API_SAMPLE = FIXTURES / "api_sample_2026-09-26.jsonl"
+FDA_CODES = Path(__file__).parent.parent / "lakehouse" / "seeds" / "fda_codes.csv"
 
 
 def edge_case_bronze(spark):
@@ -192,3 +194,22 @@ def test_child_tables_have_the_spec_columns(spark):
     assert to_event_reactions(winners).columns == [
         "safetyreportid", "reaction_seq", "reactionmeddrapt", "reactionoutcome",
     ]
+
+
+def test_fda_codes_seed(spark):
+    codes = load_fda_codes(spark, str(FDA_CODES))
+
+    assert codes.columns == ["field", "code", "label"]
+    assert all(t == "string" for _, t in codes.dtypes)
+    rows = codes.collect()
+    assert len(rows) == 16  # 3 patientsex + 2 serious + 1 + 1 + 3 drugcharacterization + 6 reactionoutcome
+    assert len({(r.field, r.code) for r in rows}) == 16
+    assert Counter(r.field for r in rows) == {
+        "patientsex": 3,
+        "serious": 2,
+        "seriousnessdeath": 1,
+        "seriousnesshospitalization": 1,
+        "drugcharacterization": 3,
+        "reactionoutcome": 6,
+    }
+    assert {r.label for r in rows if r.field == "patientsex" and r.code == "0"} == {"Unknown"}

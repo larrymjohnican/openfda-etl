@@ -6,7 +6,7 @@ and on serverless. Serverless runs with ANSI mode on, where `to_date` and `cast`
 throw on bad text, so unvalidated strings only go through `try_to_date` and
 `try_cast`.
 """
-from pyspark.sql import DataFrame, Window
+from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
 RULE_MISSING_ID = "missing_safetyreportid"
@@ -142,6 +142,15 @@ def to_event_drugs(reports: DataFrame) -> DataFrame:
         F.col("drug.drugcharacterization").alias("drugcharacterization"),
         F.col("drug.drugindication").alias("drugindication"),
     )
+
+
+def load_fda_codes(spark: SparkSession, path: str) -> DataFrame:
+    """Read the code labels seed (`field, code, label`) with every column as a string.
+
+    Codes such as '0' and '1' must stay text, as they are in the reports, so
+    schema inference is left off.
+    """
+    return spark.read.option("header", True).option("inferSchema", False).csv(path)
 
 
 def to_event_reactions(reports: DataFrame) -> DataFrame:
