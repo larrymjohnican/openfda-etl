@@ -1,12 +1,14 @@
 """Job entry scripts get their parameters as --name=value strings from Databricks."""
 import logging
 import os
+from datetime import date
 
 import pytest
 
 from lakehouse.config import Names
 from lakehouse.jobs import common
 from lakehouse.jobs.common import (
+    coverage_from_args,
     exit_if_failed,
     load_api_key,
     names_from_args,
@@ -49,6 +51,31 @@ def test_names_from_args_builds_names():
 def test_blank_prefix_means_no_prefix():
     args = parse_job_args(["--catalog", "openfda", "--schema_prefix", ""])
     assert names_from_args(args) == Names("openfda", "")
+
+
+def test_coverage_from_args_reads_dates_and_min_reports():
+    args = parse_job_args(["--coverage_start=2026-09-26", "--coverage_end=2026-09-27", "--min_reports=1"])
+    assert coverage_from_args(args) == (date(2026, 9, 26), date(2026, 9, 27), 1)
+
+
+def test_coverage_from_args_defaults_are_the_spec_window():
+    # Blank means "not set": the spec's defaults are 2026-07-01 to 2026-09-30 and 100 reports.
+    assert coverage_from_args(parse_job_args([])) == (date(2026, 7, 1), date(2026, 9, 30), 100)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--coverage_start=2026-09-28", "--coverage_end=2026-09-27"],
+        ["--coverage_start=not-a-date"],
+        ["--coverage_end=2026-13-01"],
+        ["--min_reports=many"],
+        ["--min_reports=0"],
+    ],
+)
+def test_coverage_from_args_refuses_bad_values(argv):
+    with pytest.raises(ValueError):
+        coverage_from_args(parse_job_args(argv))
 
 
 def test_success_does_not_call_exit():
