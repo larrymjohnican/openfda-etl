@@ -23,12 +23,16 @@ log = logging.getLogger(__name__)
 EVENT_URL = "https://api.fda.gov/drug/event.json"
 
 
-@retry(
+# One retry rule for every call in lakehouse/: the one pipeline.ingest uses.
+retry_like_ingest = retry(
     stop=stop_after_attempt(4),
     wait=wait_exponential(multiplier=1, min=2, max=30),
     retry=retry_if_exception(is_retryable),
     before_sleep=before_sleep_log(log, logging.WARNING),
 )
+
+
+@retry_like_ingest
 def fetch_daily_counts(start: date, end: date) -> dict[date, int]:
     """How many reports were received on each day of a window, in one call.
 
