@@ -106,31 +106,81 @@ def test_land_fixture_uploads_the_gzipped_file_into_incoming_api(fakes):
     assert gzip.decompress(fakes.uploaded.read_bytes()) == FIXTURE.read_bytes()
 
 
+# The rerun check asks four things before and four after: the file's row count and newest
+# _ingested_at, then the row count and newest _ingested_at of every OTHER file's rows.
+NAME = "2026-09-26.jsonl.gz"
+
+
 def test_rerun_check_passes_when_count_is_same_and_timestamp_is_newer(fakes):
-    # answers: count before, newest stamp before, count after, newest stamp after
-    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 50, 2000])
+    answers = [50, 1000, 2, 500, 50, 2000, 2, 500]
+
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=answers)
 
     assert result.returncode == 0, result.stderr
     assert any("bundle run openfda_daily" in line for line in fakes.calls())
     assert any("start_date=2026-12-01" in line for line in fakes.calls())
 
 
+def test_rerun_check_passes_when_there_are_no_other_files(fakes):
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=[50, 1000, 0, "NULL", 50, 2000, 0, "NULL"])
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_rerun_check_fails_when_the_file_was_not_read_again(fakes):
-    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 50, 1000])
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=[50, 1000, 2, 500, 50, 1000, 2, 500])
 
     assert result.returncode != 0
     assert "_ingested_at" in result.stderr
 
 
 def test_rerun_check_fails_when_the_count_changed(fakes):
-    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[50, 1000, 100, 2000])
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=[50, 1000, 2, 500, 100, 2000, 2, 500])
 
     assert result.returncode != 0
     assert "count" in result.stderr.lower()
 
 
+def test_rerun_check_fails_when_another_files_rows_were_touched(fakes):
+    # A writer that overwrote the whole table would reload (or delete) the other file's rows.
+    reloaded = [50, 1000, 2, 500, 50, 2000, 2, 1500]
+    deleted = [50, 1000, 2, 500, 50, 2000, 0, "NULL"]
+
+    for answers in (reloaded, deleted):
+        result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=answers)
+        assert result.returncode != 0
+        assert "other files" in result.stderr
+
+
 def test_rerun_check_fails_before_relanding_when_the_file_is_not_in_bronze(fakes):
-    result = fakes(RERUN, "crew_t3_", str(FIXTURE), "2026-09-26.jsonl.gz", query_answers=[0, "NULL"])
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), NAME, query_answers=[0, "NULL", 0, "NULL"])
 
     assert result.returncode != 0
     assert not any("fs cp" in line for line in fakes.calls())
+
+
+@pytest.mark.parametrize("name", ["a'b.jsonl.gz", "../x.jsonl.gz", "a/b.jsonl.gz", "plain.jsonl", "x y.jsonl.gz"])
+def test_rerun_check_refuses_a_bad_file_name_before_any_sql(fakes, name):
+    result = fakes(RERUN, "crew_t3_", str(FIXTURE), name)
+
+    assert result.returncode != 0
+    assert fakes.calls() == []  # no query, no upload, no job run
+
+
+@pytest.mark.parametrize("prefix", ["openfda_", "crew_t3", "", "crew_t3_' OR 1=1 --"])
+def test_rerun_check_refuses_a_prefix_it_may_not_touch(fakes, prefix):
+    result = fakes(RERUN, prefix, str(FIXTURE), NAME)
+
+    assert result.returncode != 0
+    assert "prefix" in result.stderr.lower()
+    assert fakes.calls() == []
+
+
+def test_rerun_check_matches_the_file_name_literally(fakes):
+    # In LIKE, "_" matches any character, so a_b.jsonl.gz would also count axb.jsonl.gz.
+    fakes(RERUN, "crew_t3_", str(FIXTURE), "a_b.jsonl.gz", query_answers=[0, "NULL", 0, "NULL"])
+
+    queries = [line for line in fakes.calls() if line.startswith("dbsql")]
+    assert queries
+    assert all("LIKE" not in query.upper() for query in queries)
+    assert all("endswith(_source_file, '/incoming/api/a_b.jsonl.gz')" in query for query in queries)

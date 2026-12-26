@@ -15,6 +15,8 @@ PROFILE="${DATABRICKS_CONFIG_PROFILE:-openfda}"
 # Python only builds the volume path from lakehouse.config, so any python3 works.
 PYTHON="${OPENFDA_PYTHON:-/home/larryj/.venvs/openfda/bin/python}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/landing_lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/landing_lib.sh"
 
 if [[ $# -ne 3 ]]; then
   echo "usage: land_fixture.sh <prefix> <file.jsonl> <name.jsonl.gz>" >&2
@@ -24,15 +26,8 @@ prefix="$1"
 source_file="$2"
 name="$3"
 
-if [[ ! "$prefix" =~ ^(crew_t[0-9a-z]+|dev)_$ ]]; then
-  echo "refusing prefix '$prefix': only crew_t<N>_ or dev_ prefixes may be landed into" >&2
-  exit 2
-fi
-# The name becomes part of a path, so it may hold no slash and must end in .jsonl.gz.
-if [[ ! "$name" =~ ^[A-Za-z0-9._-]+\.jsonl\.gz$ || "$name" == *..* ]]; then
-  echo "refusing name '$name': use letters, digits, . _ - and end with .jsonl.gz" >&2
-  exit 2
-fi
+require_landing_prefix "$prefix"
+require_landing_name "$name"
 [[ -f "$source_file" ]] || { echo "no such file: $source_file" >&2; exit 2; }
 
 incoming_dir="$(cd "$REPO_ROOT" && "$PYTHON" -c \
