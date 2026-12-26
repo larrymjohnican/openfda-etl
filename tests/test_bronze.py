@@ -38,6 +38,18 @@ def test_schema_hints_cover_silver_fields():
         assert field in bronze.SCHEMA_HINTS
 
 
+def test_extra_field_fixture_has_two_reports_with_an_unknown_drug_field(spark):
+    # The live check lands this file after the sample to prove an unknown nested field is
+    # kept in _rescued_data. So every report must carry the field, and the sample must not.
+    extra = spark.read.json(str(FIXTURES / "bronze" / "extra_field.jsonl"))
+    sample = spark.read.json(str(FIXTURES / "api_sample_2026-09-26.jsonl"))
+
+    assert extra.count() == 2
+    assert extra.where("patient.drug[0].crewtestfield IS NULL").count() == 0
+    assert "crewtestfield" not in sample.schema.simpleString()
+    assert extra.select("safetyreportid", "receivedate", "patient.reaction").count() == 2
+
+
 def test_nothing_landed_returns_without_starting_a_stream(capsys):
     # The /Volumes path does not exist on this machine, so nothing has "landed".
     # spark=None proves the function never touches Spark in that case.
