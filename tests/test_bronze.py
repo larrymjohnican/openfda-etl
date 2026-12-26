@@ -1,6 +1,8 @@
 """Bronze helpers: lineage columns, the per-file replace condition, schema hints."""
 from pathlib import Path
 
+from pyspark.errors import PySparkException
+
 from lakehouse import bronze
 from lakehouse.config import Names
 
@@ -48,6 +50,20 @@ def test_extra_field_fixture_has_two_reports_with_an_unknown_drug_field(spark):
     assert extra.where("patient.drug[0].crewtestfield IS NULL").count() == 0
     assert "crewtestfield" not in sample.schema.simpleString()
     assert extra.select("safetyreportid", "receivedate", "patient.reaction").count() == 2
+
+
+def test_schema_sampling_limit_refused_by_serverless_does_not_fail_bronze(capsys):
+    # Serverless answers CONFIG_NOT_AVAILABLE for this setting. Bronze must go on with
+    # Auto Loader's default sample and say so, not fail the task.
+    class RefusingConf:
+        def set(self, key, value):
+            raise PySparkException("[CONFIG_NOT_AVAILABLE] Configuration is not available.")
+
+    class RefusingSpark:
+        conf = RefusingConf()
+
+    assert bronze.limit_schema_sampling(RefusingSpark()) is False
+    assert "default" in capsys.readouterr().out
 
 
 def test_nothing_landed_returns_without_starting_a_stream(capsys):

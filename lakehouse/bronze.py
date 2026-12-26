@@ -6,6 +6,7 @@ so a re-landed file never leaves duplicates behind.
 """
 from pathlib import Path
 
+from pyspark.errors import PySparkException
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
@@ -66,14 +67,19 @@ def reader_options(names: Names) -> dict[str, str]:
     }
 
 
-def limit_schema_sampling(spark) -> None:
-    """Infer the schema from at most five files, so a first backfill does not read 7 GB.
+def limit_schema_sampling(spark) -> bool:
+    """Ask Auto Loader to infer the schema from at most five files; True if it was set.
 
     Auto Loader takes this limit from a Spark setting; as a reader option it is rejected
-    as unknown. The schema hints cover the fields silver needs even if those five files
-    happen to lack one.
+    as unknown. Serverless answers CONFIG_NOT_AVAILABLE for the setting, and a refused
+    limit must not fail bronze, so then bronze goes on with Auto Loader's default sample.
     """
-    spark.conf.set("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles", "5")
+    try:
+        spark.conf.set("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles", "5")
+    except PySparkException as error:
+        print(f"bronze: schema sample limit not available here, using the default sample ({error})")
+        return False
+    return True
 
 
 def _checkpoint_dir(names: Names) -> str:
