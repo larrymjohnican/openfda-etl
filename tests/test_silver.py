@@ -9,7 +9,9 @@ from pyspark.sql import functions as F
 
 from lakehouse.silver import (
     RULE_BAD_DATE,
+    RULE_DUPLICATE,
     RULE_MISSING_ID,
+    latest_per_report,
     split_valid_rejected,
 )
 
@@ -55,3 +57,26 @@ def test_missing_id_with_bad_date_is_reported_once_as_missing_id(spark):
     _, rejected = split_valid_rejected(edge_case_bronze(spark))
     row = rejected.where(F.col("receivedate_raw") == "abcdefgh").where(F.col("safetyreportid").isNull()).collect()
     assert [r.rule for r in row] == [RULE_MISSING_ID]
+
+
+def test_duplicate_in_one_file_keeps_latest_receiptdate(spark):
+    valid, rejected = split_valid_rejected(edge_case_bronze(spark))
+
+    kept = valid.where(F.col("safetyreportid") == "dup-1").collect()
+    assert [(r.companynumb, r.receiptdate) for r in kept] == [("dup-newer", "20261001")]
+
+    dropped = rejected.where(F.col("safetyreportid") == "dup-1").collect()
+    assert [r.rule for r in dropped] == [RULE_DUPLICATE]
+    assert "dup-older" in dropped[0].report_json
+
+
+def test_same_id_in_two_files_is_an_update(spark):
+    bronze = edge_case_bronze(spark)
+    valid, rejected = split_valid_rejected(bronze)
+
+    # Both copies are valid: different files make it an update, not a duplicate.
+    assert valid.where(F.col("safetyreportid") == "update-1").count() == 2
+    assert rejected.where(F.col("safetyreportid") == "update-1").count() == 0
+
+    winner = latest_per_report(valid).where(F.col("safetyreportid") == "update-1").collect()
+    assert [(r._source_file, r.companynumb) for r in winner] == [("file_b.jsonl", "B-copy")]

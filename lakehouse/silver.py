@@ -6,7 +6,7 @@ and on serverless. Serverless runs with ANSI mode on, where `to_date` and `cast`
 throw on bad text, so unvalidated strings only go through `try_to_date` and
 `try_cast`.
 """
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
 RULE_MISSING_ID = "missing_safetyreportid"
@@ -40,21 +40,68 @@ def _report_json(batch: DataFrame) -> F.Column:
     return F.to_json(F.struct(*report_columns))
 
 
+def _newest_first() -> list[F.Column]:
+    """Sort keys that put the newest version of a report first.
+
+    The version is cast with try_cast so a non-numeric version sorts last
+    instead of failing the whole batch under ANSI mode.
+    """
+    return [
+        F.col("receiptdate").desc_nulls_last(),
+        F.col("safetyreportversion").try_cast("int").desc_nulls_last(),
+    ]
+
+
+def _as_rejected(rows: DataFrame, rule: F.Column, report_json: F.Column) -> DataFrame:
+    """Shape rows as `rejected_reports`, labelled with the rule that rejected them."""
+    return rows.select(
+        "safetyreportid",
+        F.col("receivedate").alias("receivedate_raw"),
+        rule.alias("rule"),
+        "_source_file",
+        "_ingested_at",
+        report_json.alias("report_json"),
+    )
+
+
 def split_valid_rejected(batch: DataFrame) -> tuple[DataFrame, DataFrame]:
     """Split a batch into valid reports and rejected reports.
 
     Rules run in the spec's order and the first failing rule wins. Valid rows keep
     every input column. Rejected rows carry the columns of `rejected_reports`.
+
+    Duplicates are ranked only among rows that passed rules 1 and 2, so a copy
+    with a bad date can never push out a good copy of the same report.
     """
+    report_json = _report_json(batch)
     ruled = batch.withColumn("_rule", _rule_failed(batch))
 
-    valid = ruled.where(F.col("_rule").isNull()).drop("_rule")
-    rejected = ruled.where(F.col("_rule").isNotNull()).select(
-        "safetyreportid",
-        F.col("receivedate").alias("receivedate_raw"),
-        F.col("_rule").alias("rule"),
-        "_source_file",
-        "_ingested_at",
-        _report_json(batch).alias("report_json"),
+    failed = _as_rejected(ruled.where(F.col("_rule").isNotNull()), F.col("_rule"), report_json)
+
+    # Rank within (file, id): rank 1 is kept. The last sort key is a hash of the
+    # whole report, so two identical-looking rows still get a fixed order.
+    same_report_in_file = Window.partitionBy("_source_file", "safetyreportid").orderBy(
+        *_newest_first(), F.sha2(report_json, 256).desc()
     )
-    return valid, rejected
+    ranked = ruled.where(F.col("_rule").isNull()).withColumn("_rank", F.row_number().over(same_report_in_file))
+
+    valid = ranked.where(F.col("_rank") == 1).drop("_rule", "_rank")
+    duplicates = _as_rejected(ranked.where(F.col("_rank") > 1), F.lit(RULE_DUPLICATE), report_json)
+    return valid, failed.unionByName(duplicates)
+
+
+def latest_per_report(valid: DataFrame) -> DataFrame:
+    """One row per safetyreportid: the copy that should be in silver.
+
+    The same id in different files is an update, not a rejection. The newest
+    `_ingested_at` wins; ties fall back to the newest report data, then to the
+    file name so the answer never depends on row order.
+    """
+    newest_first = Window.partitionBy("safetyreportid").orderBy(
+        F.col("_ingested_at").desc(), *_newest_first(), F.col("_source_file").desc()
+    )
+    return (
+        valid.withColumn("_rank", F.row_number().over(newest_first))
+        .where(F.col("_rank") == 1)
+        .drop("_rank")
+    )
