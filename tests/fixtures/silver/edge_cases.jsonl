@@ -8,6 +8,7 @@
 {"safetyreportversion":"1","safetyreportid":"bad-fullwidth","receivedate":"２０２６０９２６","receiptdate":"20260926"}
 {"safetyreportversion":"1","safetyreportid":"bad-null","receiptdate":"20260926"}
 {"safetyreportversion":"1","safetyreportid":"bad-feb-31","receivedate":"20260231","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-year-zero","receivedate":"00000101","receiptdate":"20260926"}
 {"safetyreportversion":"1","safetyreportid":"dup-1","receivedate":"20260926","receiptdate":"20260926","companynumb":"dup-older"}
 {"safetyreportversion":"1","safetyreportid":"dup-1","receivedate":"20260926","receiptdate":"20261001","companynumb":"dup-newer"}
 {"safetyreportversion":"1","safetyreportid":"update-1","receivedate":"20260926","receiptdate":"20260926","companynumb":"A-copy"}

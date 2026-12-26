@@ -59,7 +59,16 @@ def test_rules(spark):
         "bad-fullwidth": "２０２６０９２６",
         "bad-null": None,
         "bad-feb-31": "20260231",
+        # Python dates start at year 1, so the SQL Server path rejects year 0000.
+        "bad-year-zero": "00000101",
     }
+
+
+def test_year_zero_receivedate_is_rejected_exactly_once_and_never_valid(spark):
+    valid, rejected = split_valid_rejected(edge_case_bronze(spark))
+
+    assert [r.rule for r in rejected.where(F.col("safetyreportid") == "bad-year-zero").collect()] == [RULE_BAD_DATE]
+    assert valid.where(F.col("safetyreportid") == "bad-year-zero").count() == 0
 
 
 def test_missing_id_with_bad_date_is_reported_once_as_missing_id(spark):

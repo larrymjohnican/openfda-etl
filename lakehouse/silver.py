@@ -26,8 +26,13 @@ def _rule_failed(batch: DataFrame) -> F.Column:
     received = F.col("receivedate")
     # The regex rejects full-width digits and short strings that Spark's date
     # parser might accept; try_to_date then rejects impossible dates such as
-    # 20261340 or 20260231 without throwing under ANSI mode.
-    is_real_date = received.rlike("^[0-9]{8}$") & F.try_to_date(received, "yyyyMMdd").isNotNull()
+    # 20261340 or 20260231 without throwing under ANSI mode. Spark accepts year
+    # 0000 but Python dates start at year 1, so validate.py rejects it; so do we.
+    is_real_date = (
+        received.rlike("^[0-9]{8}$")
+        & ~received.startswith("0000")
+        & F.try_to_date(received, "yyyyMMdd").isNotNull()
+    )
     return (
         F.when(F.col("safetyreportid").isNull() | (F.col("safetyreportid") == ""), F.lit(RULE_MISSING_ID))
         .when(~F.coalesce(is_real_date, F.lit(False)), F.lit(RULE_BAD_DATE))
