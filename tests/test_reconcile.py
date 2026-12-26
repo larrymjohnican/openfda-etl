@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pytest
 
 from lakehouse import dbsql, reconcile
-from lakehouse.config import PROD
+from lakehouse.config import PROD, Names
 from lakehouse.reconcile import (
     Counts,
     compare,
@@ -204,6 +204,7 @@ def sides(monkeypatch):
         return state["sql"]
 
     def fake_dbx(names):
+        state["names"] = names
         if isinstance(state["dbx"], Exception):
             raise state["dbx"]
         return state["dbx"]
@@ -278,6 +279,26 @@ def test_main_exit_2_when_the_env_file_is_missing(sides, tmp_path, capsys):
     code = main(["--env-file", str(tmp_path / "nope.env"), "--sql-host", "10.0.0.9"])
     assert code == 2
     assert "FileNotFoundError" in capsys.readouterr().err
+
+
+def test_main_exit_2_when_the_env_file_is_not_readable_text(sides, tmp_path, capsys):
+    env_file = tmp_path / ".env"
+    env_file.write_bytes(b"FDA_DB_PASSWORD=hunter2\n\xff\xfe\n")
+    code = main(["--env-file", str(env_file), "--sql-host", "10.0.0.9"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "UnicodeDecodeError" in captured.err
+    assert "hunter2" not in captured.out + captured.err
+
+
+def test_main_queries_the_production_names_by_default(sides, tmp_path, capsys):
+    run_main(tmp_path, capsys)
+    assert sides["names"] == PROD
+
+
+def test_main_passes_catalog_and_schema_prefix_to_the_databricks_reader(sides, tmp_path, capsys):
+    run_main(tmp_path, capsys, "--catalog", "other", "--schema-prefix", "crew_t8_")
+    assert sides["names"] == Names("other", "crew_t8_")
 
 
 def test_main_disjoint_dates_exit_0_and_list_both_sides(sides, tmp_path, capsys):

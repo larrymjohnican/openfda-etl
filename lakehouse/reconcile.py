@@ -215,7 +215,7 @@ def main(argv: list[str]) -> int:
     except KeyError:
         print(f"error: FDA_DB_PASSWORD not found in {args.env_file}", file=sys.stderr)
         return 2
-    except OSError as error:
+    except (OSError, UnicodeError) as error:  # missing, unreadable or not text
         print(f"error: cannot read {args.env_file} ({type(error).__name__})", file=sys.stderr)
         return 2
     # Any failure on either side is exit code 2, so each read catches everything.
