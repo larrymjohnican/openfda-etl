@@ -137,9 +137,50 @@ def test_the_weekly_dataset_labels_partial_weeks(spec):
 def test_serious_outcomes_page_has_rates_and_the_minimum_report_count(spec):
     found = bindings(spec, 3)
     assert ("counter", "ds_serious", {"min(min_reports_shown)"}) in found
-    rates = {"avg(serious_rate)", "avg(death_rate)", "avg(hospitalization_rate)"}
-    assert any(kind == "bar" and dataset == "ds_serious" and rates <= fields for kind, dataset, fields in found)
-    assert any(kind == "table" and dataset == "ds_serious" for kind, dataset, _ in found)
+    # The bar shows the serious rate alone; the death and hospitalization rates are in the table.
+    assert ("bar", "ds_serious", {"drug_name", "avg(serious_rate)"}) in found
+    table_rates = {"serious_rate", "death_rate", "hospitalization_rate"}
+    assert any(
+        kind == "table" and dataset == "ds_serious" and table_rates <= fields for kind, dataset, fields in found
+    )
+
+
+def test_serious_table_shows_the_rates_as_percents(spec):
+    widget = next(w for w in charts(spec) if w["name"] == "serious-table")
+    columns = {c["fieldName"]: c for c in widget["spec"]["encodings"]["columns"]}
+    for name in ("serious_rate", "death_rate", "hospitalization_rate"):
+        assert columns[name]["format"]["type"] == "number-percent", name
+
+
+def test_serious_dataset_runs_by_serious_rate_within_the_top_15(spec):
+    # The table follows the chart: highest serious rate first, but only among the 15 drugs
+    # with the most reports. Rates differ from the report order, and two drugs tie.
+    import sqlite3
+
+    sql = dict(dashboard.dataset_queries(spec))["ds_serious"]
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE serious_outcomes_by_drug (drug_name, reports, serious_reports, death_reports, "
+        "hospitalization_reports, serious_rate, death_rate, hospitalization_rate)"
+    )
+    # DRUG0 has 100 reports and the highest rate, but it is not among the 15 most reported.
+    # DRUG3 and DRUG7 tie, and DRUG7 is listed first to show the tie runs by name, not by input.
+    rates = [0.99, 0.2, 0.5, 0.7, 0.1, 0.3, 0.9, 0.7, 0.4, 0.6, 0.05, 0.8, 0.35, 0.45, 0.25, 0.15]
+    rows = [(f"DRUG{i}", 100 + i, rate) for i, rate in enumerate(rates)]
+    rows.sort(key=lambda row: row[0] != "DRUG7")
+    for name, reports, rate in rows:
+        connection.execute(
+            "INSERT INTO serious_outcomes_by_drug VALUES (?, ?, 1, 0, 0, ?, 0.0, 0.0)", (name, reports, rate)
+        )
+    cursor = connection.execute(sql)
+    columns = [d[0] for d in cursor.description]
+    result = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
+    names = [row["drug_name"] for row in result]
+    assert len(result) == 15
+    assert "DRUG0" not in names
+    serious = [row["serious_rate"] for row in result]
+    assert serious == sorted(serious, reverse=True)
+    assert names.index("DRUG3") + 1 == names.index("DRUG7")
 
 
 def test_every_dataset_feeds_a_widget(spec):
@@ -233,6 +274,27 @@ def test_top_n_bars_sort_largest_first(spec):
                 checked.add(widget["name"])
                 assert encodings[axis]["scale"].get("sort") == {"by": "x-reversed"}, widget["name"]
     assert checked == {"top-drugs-bar", "serious-rates-bar"}
+
+
+def test_every_sorted_bar_has_one_measure(spec):
+    # "x-reversed" sorts by the measure on the other axis. With several measures it does
+    # not say which one, so a sorted bar has a single fieldName and no fields list.
+    checked = set()
+    for widget in charts(spec):
+        encodings = widget["spec"]["encodings"]
+        if widget["spec"]["widgetType"] != "bar":
+            continue
+        for axis, other in (("x", "y"), ("y", "x")):
+            scale = encodings.get(axis, {}).get("scale", {})
+            sort = scale.get("sort")
+            if scale.get("type") != "categorical" or not sort:
+                continue
+            if sort["by"] in ("alphabetical", "custom-order"):
+                continue
+            checked.add(widget["name"])
+            measure = encodings[other]
+            assert "fieldName" in measure and "fields" not in measure, widget["name"]
+    assert "serious-rates-bar" in checked
 
 
 def test_every_sort_is_one_databricks_knows(spec):
