@@ -1,3 +1,8 @@
 -r requirements.txt
 pytest==9.2.0     # test runner
 ruff==0.17.6      # linter; pinned so CI rules don't change under you
+pyspark==4.3.0                  # local Spark session for the lakehouse tests (needs Java 21)
+databricks-sql-connector==4.11.0  # lakehouse.dbsql: read-only queries on the SQL warehouse
+databricks-sdk==0.180.0         # profile auth for lakehouse.dbsql
+ijson==3.6.0                    # streams reports out of the bulk files
+pyyaml==6.0.5                   # tests read the bundle YAML offline
