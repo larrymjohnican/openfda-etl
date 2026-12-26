@@ -125,13 +125,13 @@ Measured with `scripts/live_check.sh` under prefix `crew_t3_`.
 5. **The bulk download host answers HTTP 429.** The first full prod backfill of 2026 Q3,
    on 2026-12-26, stopped on a 429 from `download.open.fda.gov` with 27 of the 36 parts
    landed. A rerun about an hour later (run 560286439935670) skipped those 27 as already
-   landed and landed the other 9 with no 429. Among HTTP status
-   errors, `pipeline.ingest.is_retryable` accepts only 5xx responses (it also accepts
-   connection errors and timeouts), so the 429 was never retried. `fetch_zip` in `lakehouse/bulk.py` now has its own retry. It makes 4
-   attempts in all and retries a 429 as well as whatever `is_retryable` accepts. After a
-   429 it waits for the `Retry-After` header when that is a whole number of seconds,
-   capped at 300, and for 60 seconds when the header is missing or is a date. After any
-   other retryable error it backs off exponentially, as before. A 404 is still not
-   retried. Four attempts with these waits cover a few minutes of limiting, not an hour,
-   so a backfill that is still limited fails and is rerun, and the rerun skips the
-   parts already landed.
+   landed and landed the other 9 with no 429. Among HTTP status errors,
+   `pipeline.ingest.is_retryable` accepts only 5xx responses (it also accepts connection
+   errors and timeouts), so the 429 was never retried. `fetch_zip` in
+   `lakehouse/bulk.py` now has its own retry. It makes 4 attempts in all and retries a
+   429 as well as whatever `is_retryable` accepts. After a 429 it waits for the
+   `Retry-After` header when that is a whole number of seconds, capped at 300, and for 60
+   seconds when the header is missing or is a date. After any other retryable error it
+   backs off exponentially, as before. A 404 is still not retried. Four attempts with
+   these waits cover a few minutes of limiting, not an hour, so a backfill that is still
+   limited fails and is rerun, and the rerun skips the parts already landed.

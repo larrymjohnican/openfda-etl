@@ -48,9 +48,9 @@ def fetch_download_index() -> dict:
 def is_retryable_download(exception: BaseException) -> bool:
     """Retry what pipeline.ingest retries, and also HTTP 429 (too many requests).
 
-    The bulk download host answers 429 when parts are fetched back to back, and
-    Among HTTP status errors is_retryable accepts only 5xx, so without this a 429
-    would stop the backfill.
+    The bulk download host answered 429 during the first full prod backfill. Among
+    HTTP status errors is_retryable accepts only 5xx, so without this a 429 would
+    stop the backfill.
     """
     if is_retryable(exception):
         return True
