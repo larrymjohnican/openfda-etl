@@ -14,7 +14,7 @@
 # crewtestfield was lost.
 set -euo pipefail
 
-PYTHON="${OPENFDA_PYTHON:-/home/larryj/.venvs/openfda/bin/python}"
+PYTHON="${OPENFDA_PYTHON:-$HOME/.venvs/openfda/bin/python}"
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPTS_DIR")"
 # shellcheck source=scripts/landing_lib.sh

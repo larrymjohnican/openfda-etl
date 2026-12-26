@@ -13,7 +13,7 @@ set -euo pipefail
 
 PROFILE="${DATABRICKS_CONFIG_PROFILE:-openfda}"
 # Python only builds the volume path from lakehouse.config, so any python3 works.
-PYTHON="${OPENFDA_PYTHON:-/home/larryj/.venvs/openfda/bin/python}"
+PYTHON="${OPENFDA_PYTHON:-$HOME/.venvs/openfda/bin/python}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/landing_lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/landing_lib.sh"
