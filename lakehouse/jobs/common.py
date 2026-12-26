@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import traceback
+from datetime import date
 
 from lakehouse.config import Names
 
@@ -45,6 +46,28 @@ def exit_if_failed(code: int) -> None:
 def names_from_args(args: argparse.Namespace) -> Names:
     """The catalog and prefix the job was started with, as a Names."""
     return Names(args.catalog, args.schema_prefix)
+
+
+# What gold uses when a job parameter is blank (spec 6.6 and 6.1).
+DEFAULT_COVERAGE_START = date(2026, 7, 1)
+DEFAULT_COVERAGE_END = date(2026, 9, 30)
+DEFAULT_MIN_REPORTS = 100
+
+
+def coverage_from_args(args: argparse.Namespace) -> tuple[date, date, int]:
+    """The gold window and minimum report count: (coverage_start, coverage_end, min_reports).
+
+    A blank parameter means "not set" and gets the default. A bad value raises
+    ValueError before any table is touched.
+    """
+    start = date.fromisoformat(args.coverage_start) if args.coverage_start else DEFAULT_COVERAGE_START
+    end = date.fromisoformat(args.coverage_end) if args.coverage_end else DEFAULT_COVERAGE_END
+    min_reports = int(args.min_reports) if args.min_reports else DEFAULT_MIN_REPORTS
+    if start > end:
+        raise ValueError(f"coverage_start {start} is after coverage_end {end}")
+    if min_reports < 1:
+        raise ValueError(f"min_reports must be at least 1, got {min_reports}")
+    return start, end, min_reports
 
 
 # ---- keeping the openFDA key out of output -------------------------------------
