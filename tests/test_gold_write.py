@@ -2,6 +2,8 @@
 import pytest
 from gold_frames import Q3_END, Q3_START, make_drugs, make_events, make_reactions
 
+from lakehouse import gold_write
+from lakehouse.config import Names
 from lakehouse.gold_write import build_gold, raise_if_failed
 
 
@@ -26,6 +28,48 @@ def test_build_gold_passes_min_reports_to_the_serious_outcomes_table(spark):
     gold = build_gold(events, drugs, reactions, Q3_START, Q3_END, 2)
 
     assert gold["serious_outcomes_by_drug"].count() == 0
+
+
+class FakeTableReader:
+    """Just enough of a SparkSession: table(name) returns a marker naming the table."""
+
+    def __init__(self):
+        self.read = []
+
+    def table(self, name):
+        self.read.append(name)
+        return f"frame:{name}"
+
+
+def test_run_quality_checks_the_saved_gold_tables_and_raises_with_every_message(monkeypatch):
+    spark = FakeTableReader()
+    seen = {}
+
+    def fake_check_gold(events, drugs, reactions, saved, start, end, min_reports):
+        seen.update(events=events, saved=saved, window=(start, end), min_reports=min_reports)
+        return ["weekly_trends: first problem", "drug_reaction_counts: second problem"]
+
+    monkeypatch.setattr(gold_write.quality, "check_gold", fake_check_gold)
+
+    with pytest.raises(RuntimeError) as error:
+        gold_write.run_quality(spark, Names("workspace", "crew_t6_"), Q3_START, Q3_END, 5)
+
+    assert "first problem" in str(error.value)
+    assert "second problem" in str(error.value)
+    # The checks run on the tables as saved, not on frames built in memory.
+    assert seen["saved"] == {
+        "drug_reaction_counts": "frame:workspace.crew_t6_gold.drug_reaction_counts",
+        "serious_outcomes_by_drug": "frame:workspace.crew_t6_gold.serious_outcomes_by_drug",
+        "weekly_trends": "frame:workspace.crew_t6_gold.weekly_trends",
+    }
+    assert seen["events"] == "frame:workspace.crew_t6_silver.adverse_events"
+    assert seen["window"] == (Q3_START, Q3_END)
+    assert seen["min_reports"] == 5
+
+
+def test_run_quality_returns_when_every_check_passes(monkeypatch):
+    monkeypatch.setattr(gold_write.quality, "check_gold", lambda *args: [])
+    gold_write.run_quality(FakeTableReader(), Names("workspace", "crew_t6_"), Q3_START, Q3_END, 5)
 
 
 def test_raise_if_failed_does_nothing_when_every_check_passed():
