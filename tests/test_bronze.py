@@ -46,6 +46,18 @@ def _hint_schema():
     return StructType.fromDDL(bronze.SCHEMA_HINTS)
 
 
+def test_schema_hints_parse_as_a_table_schema(spark):
+    # Auto Loader parses the hints as the column list of a CREATE TABLE ("name TYPE, ...").
+    # StructType.fromDDL is more forgiving (it accepts "name: TYPE" at the top level), so
+    # this uses Spark's strict table-schema parser, the one Auto Loader's error came from.
+    parser = spark._jsparkSession.sessionState().sqlParser()
+
+    parsed = parser.parseTableSchema(bronze.SCHEMA_HINTS)
+
+    assert parsed.fieldNames()[0] == "safetyreportid"
+    assert "patient" in list(parsed.fieldNames())
+
+
 def test_schema_hints_pin_patient_as_a_struct_of_arrays():
     # Auto Loader with inferColumnTypes off reads a nested object as one JSON string, so
     # silver would have nothing to explode. Pinning patient as a struct is what gives

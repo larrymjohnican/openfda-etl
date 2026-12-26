@@ -53,10 +53,18 @@ _PATIENT_TYPE = (
     f"STRUCT<{_PATIENT_FIELDS}, drug: ARRAY<{_DRUG_TYPE}>, reaction: ARRAY<{_REACTION_TYPE}>, "
     f"summary: STRUCT<narrativeincludeclinical: STRING>>"
 )
-_REPORT_FIELDS = _strings(
-    "safetyreportid safetyreportversion receivedate receiptdate serious seriousnessdeath "
-    "seriousnesshospitalization primarysourcecountry"
-)
+# Top-level hints are table columns ("name TYPE"); inside STRUCT<...> fields use "name: TYPE".
+_REPORT_COLUMNS = [
+    "safetyreportid",
+    "safetyreportversion",
+    "receivedate",
+    "receiptdate",
+    "serious",
+    "seriousnessdeath",
+    "seriousnesshospitalization",
+    "primarysourcecountry",
+]
+_REPORT_FIELDS = ", ".join(f"{name} STRING" for name in _REPORT_COLUMNS)
 SCHEMA_HINTS = f"{_REPORT_FIELDS}, patient {_PATIENT_TYPE}"
 
 
