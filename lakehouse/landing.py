@@ -8,7 +8,6 @@ import gzip
 import json
 import os
 import re
-import shutil
 import tempfile
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
@@ -104,7 +103,14 @@ def list_landed(names: Names) -> tuple[list[date], list[str]]:
                 api_dates.append(date.fromisoformat(match.group(1)))
     quarters = []
     if os.path.isdir(bulk_dir):
-        quarters = [name for name in os.listdir(bulk_dir) if _QUARTER.match(name)]
+        # A quarter counts as landed only when a part file is in it: an empty folder
+        # (left by a failed first part) must not move the watermark past real days.
+        for name in os.listdir(bulk_dir):
+            folder = os.path.join(bulk_dir, name)
+            if _QUARTER.match(name) and any(
+                part.endswith(".jsonl.gz") for part in os.listdir(folder)
+            ):
+                quarters.append(name)
     return sorted(api_dates), sorted(quarters)
 
 
@@ -117,11 +123,10 @@ def write_jsonl_gz(
     """Write reports as gzip JSON Lines and move the finished file into place.
 
     The file is built in tmp_dir, which Auto Loader does not watch, so it never sees
-    half a file. `check`, when given, is called with the line count before the move
+    half a file. tmp_dir must be in the same volume as final_path (the move is a rename). `check`, when given, is called with the line count before the move
     and may raise; then nothing reaches final_path. Returns the lines written.
     """
     os.makedirs(tmp_dir, exist_ok=True)
-    os.makedirs(os.path.dirname(final_path), exist_ok=True)
     handle, tmp_path = tempfile.mkstemp(suffix=".jsonl.gz", dir=tmp_dir)
     os.close(handle)
     try:
@@ -132,7 +137,12 @@ def write_jsonl_gz(
                 count += 1
         if check is not None:
             check(count)
-        shutil.move(tmp_path, final_path)
+        # Only now, with the file complete and checked, is the final folder created.
+        os.makedirs(os.path.dirname(final_path), exist_ok=True)
+        # os.replace renames inside one file system and fails otherwise. shutil.move
+        # would fall back to copying straight into the watched folder, where a broken
+        # copy is a partial file that Auto Loader reads and later runs treat as landed.
+        os.replace(tmp_path, final_path)
     except BaseException:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)

@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from lakehouse import bulk
+from lakehouse import bulk, landing
 from lakehouse.config import Names
 from lakehouse.jobs import common, land_bulk
 
@@ -91,6 +91,15 @@ def test_a_count_mismatch_fails_and_lands_no_file(volume, monkeypatch, downloads
 
     assert not part_file(volume, 18).exists()  # a short file must not be picked up or skipped later
     assert list((volume / "tmp").iterdir()) == []
+    # A failed first part must not make the quarter look landed to the daily watermark.
+    names = Names("workspace", "crew_t2_")
+    assert landing.list_landed(names) == ([], [])
+    assert landing.landed_watermark(*landing.list_landed(names)) is None
+
+
+def test_a_landed_part_makes_its_quarter_count_for_the_watermark(volume, downloads):
+    land_bulk.main([*BASE_ARGS, "--parts=18"])
+    assert landing.list_landed(Names("workspace", "crew_t2_")) == ([], ["2026q3"])
 
 
 def test_unknown_part_and_bad_quarter_fail_before_any_download(volume, downloads):

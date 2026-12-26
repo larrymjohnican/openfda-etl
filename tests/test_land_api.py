@@ -131,7 +131,8 @@ def test_bad_dates_fail_before_any_api_call(volume, monkeypatch):
 
 def test_automatic_run_fetches_only_days_with_data_oldest_first_up_to_the_cap(volume, monkeypatch):
     landed = volume / "incoming" / "bulk" / "2026q3"
-    landed.mkdir(parents=True)  # watermark 2026-09-30
+    landed.mkdir(parents=True)
+    (landed / "drug-event-0018-of-0036.jsonl.gz").write_bytes(b"")  # watermark 2026-09-30
     asked = []
 
     def fetch_daily_counts(start, end):
@@ -160,7 +161,9 @@ def test_automatic_run_with_nothing_new_succeeds(volume, monkeypatch, capsys):
 
 
 def test_automatic_run_with_no_data_in_the_window_succeeds(volume, monkeypatch, capsys):
-    (volume / "incoming" / "bulk" / "2026q3").mkdir(parents=True)
+    landed = volume / "incoming" / "bulk" / "2026q3"
+    landed.mkdir(parents=True)
+    (landed / "drug-event-0018-of-0036.jsonl.gz").write_bytes(b"")
     monkeypatch.setattr(openfda_api, "fetch_daily_counts", lambda s, e: {})
     fake_reports(monkeypatch, {})
 
