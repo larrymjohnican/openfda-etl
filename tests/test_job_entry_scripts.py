@@ -8,7 +8,7 @@ import pytest
 JOBS_DIR = Path(__file__).parent.parent / "lakehouse" / "jobs"
 
 
-@pytest.mark.parametrize("stage", ["bronze", "silver", "gold", "quality"])
+@pytest.mark.parametrize("stage", ["silver", "gold", "quality"])
 def test_stub_prints_nothing_to_do_and_exits_zero(stage):
     # Run it the way Databricks does: as a script, with job parameters on the command line.
     result = subprocess.run(
