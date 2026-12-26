@@ -1,0 +1,10 @@
+# The AI/BI dashboard. Its queries name gold tables bare (FROM weekly_trends); the catalog and
+# gold schema below fill in the rest, so each prefix's dashboard reads that prefix's tables.
+resources:
+  dashboards:
+    openfda:
+      display_name: ${var.schema_prefix}openfda adverse events
+      file_path: ../src/dashboards/openfda.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema_prefix}gold
