@@ -178,3 +178,25 @@ def test_the_rest_of_the_readme_was_updated_for_the_lakehouse():
     assert "lakehouse" in tail[tail.index("## Possible extensions") :].lower() or (
         "Databricks" in tail[tail.index("## Possible extensions") :]
     )
+
+
+def test_a_rerun_is_not_promised_to_keep_counts_when_the_source_changes():
+    text = section()
+    run_it = text[text.index("### Run it") : text.index("### Design decisions")]
+    assert "changes no counts" not in run_it
+    # Reruns refetch from openFDA, which can revise a report, and silver replaces its children.
+    assert "revised" in run_it
+    assert "unchanged" in run_it
+
+
+def test_the_drug_name_limit_describes_the_active_substance_rule():
+    text = section()
+    limits = text[text.index("### Limits") :]
+    assert "active substance" in limits
+    assert "product name" in limits
+
+
+def test_the_reconciliation_step_lists_the_odbc_driver_it_needs_on_the_host():
+    text = section()
+    run_it = text[text.index("### Run it") : text.index("### Design decisions")]
+    assert "ODBC Driver 18 for SQL Server" in run_it

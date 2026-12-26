@@ -268,14 +268,14 @@ databricks bundle run openfda_backfill -t prod --profile openfda --params quarte
 databricks bundle run openfda_backfill -t prod --profile openfda --params quarter=2026q3
 ```
 
-The daily job. With no parameters it fetches from the day after the last landed day up to yesterday (at most `max_days_per_run` days with data per run). Pass dates to fetch, or refetch, a range. A rerun replaces what it refetches and changes no counts.
+The daily job. With no parameters it fetches from the day after the last landed day up to yesterday (at most `max_days_per_run` days with data per run). Pass dates to fetch, or refetch, a range. A rerun replaces what it refetches, so with unchanged source data the counts stay the same (the bronze rerun check re-lands an identical file). openFDA can revise a report, and a refetched revised report replaces the old one in silver, including its drug and reaction rows, so those counts can change.
 
 ```bash
 databricks bundle run openfda_daily -t prod --profile openfda
 databricks bundle run openfda_daily -t prod --profile openfda --params start_date=2026-09-24,end_date=2026-09-29
 ```
 
-Reconcile with SQL Server. It only reads. Run it on the machine that runs the Airflow stack: the SQL Server port is not published, so the script finds the container's address with `docker inspect` and reads the password from `airflow/.env` without printing it. It exits 0 when every shared date matches, 1 when any differ, 2 on an error.
+Reconcile with SQL Server. It only reads. Run it on the machine that runs the Airflow stack, with Microsoft ODBC Driver 18 for SQL Server installed on that machine (the Python packages alone are not enough: `pyodbc` loads the driver). The SQL Server port is not published, so the script finds the container's address with `docker inspect` and reads the password from `airflow/.env` without printing it. It exits 0 when every shared date matches, 1 when any differ, 2 on an error.
 
 ```bash
 python -m lakehouse.reconcile --markdown --env-file airflow/.env
@@ -328,7 +328,7 @@ The AI/BI dashboard (`src/dashboards/openfda.lvdash.json`) reads the gold tables
 
 - **One quarter.** Gold covers 2026 Q3 only (2026-07-01 to 2026-09-30): 352,731 reports. Silver holds 421,396, because the bulk file includes updates to older reports. No trend across quarters can be read from this data.
 - **Co-occurrence, not causation.** The tables count reports that name a drug as suspect and list a reaction. A report is something a person filed, not a confirmed effect, so a serious rate says nothing about how likely a drug is to cause harm.
-- **Drug names are only trimmed and upper-cased.** Brand and generic spellings of one drug are counted separately.
+- **Drug names are matched by text, not by meaning.** Gold uses the active substance name and falls back to the product name only when the substance is missing, then trims and upper-cases it. When a report lists the substance, its brand name is ignored, so different brands of one substance count together. Any difference in the names that is left after trimming and upper-casing (a misspelling, say) splits one drug across rows.
 - **The reconciliation covers six days.** Those are the dates Airflow loaded into SQL Server.
 - **openFDA is indexed through 2026-09-30,** so daily runs find nothing new until its next quarterly refresh.
 - **Free Edition quotas.** A daily compute quota, one small SQL warehouse and serverless only. The daily job and a backfill never run together, and a full backfill is run by hand.
