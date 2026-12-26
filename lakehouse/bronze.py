@@ -53,7 +53,6 @@ def reader_options(names: Names) -> dict[str, str]:
     - schemaEvolutionMode=rescue: a field the schema does not know goes into
       _rescued_data instead of failing the stream, so nothing is lost.
     - allowOverwrites=true: a file rewritten in place is read again.
-    - sampleSize.numFiles=5: infer the schema from five files, not a 7 GB backfill.
     - schemaLocation: where the inferred schema is kept (next to the checkpoint).
     """
     return {
@@ -62,10 +61,19 @@ def reader_options(names: Names) -> dict[str, str]:
         "cloudFiles.inferColumnTypes": "false",
         "cloudFiles.schemaEvolutionMode": "rescue",
         "cloudFiles.allowOverwrites": "true",
-        "cloudFiles.schemaInference.sampleSize.numFiles": "5",
         "cloudFiles.schemaHints": SCHEMA_HINTS,
         "cloudFiles.schemaLocation": _checkpoint_dir(names),
     }
+
+
+def limit_schema_sampling(spark) -> None:
+    """Infer the schema from at most five files, so a first backfill does not read 7 GB.
+
+    Auto Loader takes this limit from a Spark setting; as a reader option it is rejected
+    as unknown. The schema hints cover the fields silver needs even if those five files
+    happen to lack one.
+    """
+    spark.conf.set("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles", "5")
 
 
 def _checkpoint_dir(names: Names) -> str:
@@ -104,6 +112,7 @@ def run_bronze(spark, names: Names) -> None:
     if not has_landed_files(names.incoming_dir):
         print("bronze: nothing landed yet, nothing to load")
         return
+    limit_schema_sampling(spark)
     stream = (
         spark.readStream.format("cloudFiles")
         .options(**reader_options(names))

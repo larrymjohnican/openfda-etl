@@ -79,9 +79,16 @@ def test_reader_options_match_the_design():
     assert options["cloudFiles.inferColumnTypes"] == "false"
     assert options["cloudFiles.schemaEvolutionMode"] == "rescue"
     assert options["cloudFiles.allowOverwrites"] == "true"
-    assert options["cloudFiles.schemaInference.sampleSize.numFiles"] == "5"
     assert options["cloudFiles.schemaHints"] == bronze.SCHEMA_HINTS
     assert options["cloudFiles.schemaLocation"].startswith(names.checkpoints_dir)
+
+
+def test_schema_inference_samples_at_most_five_files(spark):
+    # Auto Loader reads this limit from a Spark setting, not from a reader option
+    # (as an option it is rejected: CF_UNKNOWN_OPTION_KEYS_ERROR).
+    bronze.limit_schema_sampling(spark)
+
+    assert spark.conf.get("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles") == "5"
 
 
 def test_empty_batch_writes_nothing(spark):
