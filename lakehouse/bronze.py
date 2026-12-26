@@ -25,10 +25,7 @@ _DRUG_TYPE = (
     "activesubstance: STRUCT<activesubstancename: STRING>>"
 )
 _REACTION_TYPE = "STRUCT<reactionmeddrapt: STRING, reactionoutcome: STRING>"
-SCHEMA_HINTS = (
-    f"{_REPORT_HINTS}, {_PATIENT_HINTS}, "
-    f"patient.drug ARRAY<{_DRUG_TYPE}>, patient.reaction ARRAY<{_REACTION_TYPE}>"
-)
+SCHEMA_HINTS = _REPORT_HINTS  # EXPERIMENT: patient hints removed to see the inferred schema
 
 
 def add_lineage(df: DataFrame) -> DataFrame:
