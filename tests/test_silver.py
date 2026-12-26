@@ -5,6 +5,7 @@ giving reports whose companynumb starts with "B-" a later file and ingest time.
 """
 import json
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from pyspark.sql import functions as F
@@ -222,3 +223,76 @@ def test_fda_codes_seed(spark):
         "reactionoutcome": 6,
     }
     assert {r.label for r in rows if r.field == "patientsex" and r.code == "0"} == {"Unknown"}
+
+
+# Ordering tests. Each builds copies of ONE report (id "r1") that differ only in
+# the fields under test, so removing a sort key from the code changes the winner.
+# Row: (label, source_file, ingested_at, receiptdate, version)
+EARLY = datetime(2026, 12, 1)
+LATE = datetime(2026, 12, 2)
+
+
+def copies_of_one_report(spark, rows):
+    return spark.createDataFrame(
+        [("r1", "20260926", label, receiptdate, version, source_file, ingested_at)
+         for label, source_file, ingested_at, receiptdate, version in rows],
+        "safetyreportid string, receivedate string, label string, receiptdate string, "
+        "safetyreportversion string, _source_file string, _ingested_at timestamp",
+    )
+
+
+def winner_label(spark, rows):
+    valid, _ = split_valid_rejected(copies_of_one_report(spark, rows))
+    return [r.label for r in latest_per_report(valid).collect()]
+
+
+def test_newer_ingest_beats_later_receiptdate_higher_version_and_later_filename(spark):
+    rows = [
+        ("older-but-looks-newer", "z_old.jsonl", EARLY, "20261201", "9"),
+        ("newer-ingest", "a_new.jsonl", LATE, "20260926", "1"),
+    ]
+    assert winner_label(spark, rows) == ["newer-ingest"]
+
+
+def test_tied_ingest_receiptdate_beats_higher_version_and_later_filename(spark):
+    rows = [
+        ("later-receiptdate", "a.jsonl", EARLY, "20261001", "1"),
+        ("higher-version", "z.jsonl", EARLY, "20260926", "5"),
+    ]
+    assert winner_label(spark, rows) == ["later-receiptdate"]
+
+
+def test_tied_ingest_and_receiptdate_compare_versions_as_numbers(spark):
+    # As text "2" sorts after "10", and the later filename also favors "2".
+    rows = [
+        ("version-10", "a.jsonl", EARLY, "20260926", "10"),
+        ("version-2", "z.jsonl", EARLY, "20260926", "2"),
+    ]
+    assert winner_label(spark, rows) == ["version-10"]
+
+
+def test_tied_on_everything_but_filename_later_filename_wins(spark):
+    rows = [
+        ("file-a", "a.jsonl", EARLY, "20260926", "1"),
+        ("file-b", "b.jsonl", EARLY, "20260926", "1"),
+    ]
+    assert winner_label(spark, rows) == ["file-b"]
+
+
+def test_same_file_duplicates_compare_versions_as_numbers(spark):
+    rows = [
+        ("version-2", "a.jsonl", EARLY, "20260926", "2"),
+        ("version-10", "a.jsonl", EARLY, "20260926", "10"),
+    ]
+    valid, rejected = split_valid_rejected(copies_of_one_report(spark, rows))
+    assert [r.label for r in valid.collect()] == ["version-10"]
+    assert [r.rule for r in rejected.collect()] == [RULE_DUPLICATE]
+
+
+def test_same_file_duplicates_receiptdate_beats_higher_version(spark):
+    rows = [
+        ("higher-version", "a.jsonl", EARLY, "20260926", "9"),
+        ("later-receiptdate", "a.jsonl", EARLY, "20261001", "1"),
+    ]
+    valid, _ = split_valid_rejected(copies_of_one_report(spark, rows))
+    assert [r.label for r in valid.collect()] == ["later-receiptdate"]
