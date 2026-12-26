@@ -74,6 +74,64 @@ def test_iter_reports_streams_results():
     assert list(streamed) == reports
 
 
+class CountingReader:
+    """Wraps a file-like object and counts the bytes read from it."""
+
+    def __init__(self, inner, counter):
+        self.inner = inner
+        self.counter = counter
+
+    def read(self, size=-1):
+        data = self.inner.read(size)
+        self.counter["bytes"] += len(data)
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.inner.close()
+
+
+def bytes_read_before_the_first_report(monkeypatch, read_reports, document: str) -> int:
+    """Run read_reports on a zip of `document`; count member bytes read by the first report."""
+    zip_bytes = zip_of(document)  # built before the patch, which would also catch writes
+    counter = {"bytes": 0}
+    real_open = zipfile.ZipFile.open
+
+    def counting_open(self, name, mode="r", *args, **kwargs):
+        opened = real_open(self, name, mode, *args, **kwargs)
+        return CountingReader(opened, counter) if mode == "r" else opened
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", counting_open)
+    next(iter(read_reports(zip_bytes)))
+    return counter["bytes"]
+
+
+def big_document() -> str:
+    reports = [{"safetyreportid": str(number), "note": "x" * 200} for number in range(20000)]
+    return json.dumps({"meta": {}, "results": reports})
+
+
+def load_whole_document(zip_bytes):
+    """What iter_reports must NOT do: parse the whole document, then hand out items."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
+        document = archive.open(archive.namelist()[0])
+        yield from json.load(document)["results"]
+
+
+def test_iter_reports_reads_only_a_little_of_the_document_for_the_first_report(monkeypatch):
+    document = big_document()
+    read = bytes_read_before_the_first_report(monkeypatch, bulk.iter_reports, document)
+    assert read < len(document) / 10  # megabytes of JSON, but only a buffer was read
+
+
+def test_the_streaming_check_catches_a_reader_that_loads_everything(monkeypatch):
+    document = big_document()
+    read = bytes_read_before_the_first_report(monkeypatch, load_whole_document, document)
+    assert read >= len(document)  # so the check above really would fail for such a reader
+
+
 def test_iter_reports_gives_numbers_json_can_write_back():
     # ijson reads decimals as Decimal by default, which json.dumps refuses.
     data = zip_of('{"meta": {}, "results": [{"weight": 61.5, "count": 3}]}')
