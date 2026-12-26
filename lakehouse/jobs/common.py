@@ -121,8 +121,12 @@ def load_api_key(dbutils=None) -> bool:
     try:
         key = dbutils.secrets.get("openfda", "api_key")
     except Exception:  # noqa: BLE001  a missing scope or secret is an error of many types
-        return False
+        key = ""
     if not key:
+        # Keyless must really be keyless: pipeline.ingest runs load_dotenv() on import,
+        # so a key from a .env file or the environment may already be set. Drop it,
+        # rather than send a credential this job did not choose and cannot hide.
+        os.environ.pop("OPENFDA_API_KEY", None)
         return False
     use_api_key(key)
     return True

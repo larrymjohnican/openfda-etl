@@ -186,6 +186,27 @@ def test_a_missing_secret_runs_keyless_with_a_warning(volume, monkeypatch, caplo
     assert (volume / "incoming" / "api" / "2026-09-26.jsonl.gz").exists()
 
 
+def test_keyless_run_sends_no_inherited_key(volume, monkeypatch):
+    sent = []
+
+    class NotFound:
+        status_code = 404
+
+    def get(url, params=None, timeout=None):
+        sent.append(dict(params))
+        return NotFound()
+
+    monkeypatch.setenv("OPENFDA_API_KEY", "INHERITED_KEY")
+    monkeypatch.setattr(requests, "get", get)
+
+    land_api.main(
+        [*BASE_ARGS, "--start_date=2026-09-26", "--end_date=2026-09-26"], FakeDbutils(None), TODAY
+    )
+
+    assert sent  # the run did call the API
+    assert all("api_key" not in params for params in sent)
+
+
 def test_max_days_per_run_must_be_a_positive_number(volume):
     for bad in ["0", "-1", "many"]:
         with pytest.raises(ValueError, match="max_days_per_run"):

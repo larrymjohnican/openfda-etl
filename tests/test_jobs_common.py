@@ -104,3 +104,17 @@ def test_api_key_missing_runs_keyless(clean_key_state):
 def test_api_key_empty_runs_keyless(clean_key_state):
     assert load_api_key(FakeDbutils("")) is False
     assert "OPENFDA_API_KEY" not in os.environ
+
+
+@pytest.mark.parametrize("secret", ["missing", "empty"])
+def test_no_secret_drops_a_key_that_was_already_in_the_environment(
+    clean_key_state, monkeypatch, secret
+):
+    # pipeline.ingest runs load_dotenv() on import, so a .env file or the cluster
+    # environment can already hold a key. "Keyless" must mean no key is sent at all.
+    monkeypatch.setenv("OPENFDA_API_KEY", "INHERITED_KEY")
+    fake = FakeDbutils(error=RuntimeError("no secret")) if secret == "missing" else FakeDbutils("")
+
+    assert load_api_key(fake) is False
+
+    assert "OPENFDA_API_KEY" not in os.environ
