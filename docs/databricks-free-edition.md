@@ -13,7 +13,7 @@ do not state. Each one is answered here.
 | Do bundle deploys work? | **Yes.** `databricks bundle deploy -t dev` creates the three jobs and uploads the code. | `scripts/live_check.sh deploy` |
 | Do personal access tokens work? | **Yes.** The `openfda` profile works, and `databricks tokens list` returns its token. Whether a second token for GitHub Actions can be made is left to Task 9. | CLI |
 | Do secret scopes work? | **Yes.** Secret `openfda`/`api_key` is readable inside a serverless job (only "present" is printed). | probe, finding `secret` |
-| Do job failure emails work? | Failure emails: deferred to the captain's prod run (spec section 7, step O2); delivery unverified. The prod target validates with `email_notifications.on_failure` set, and offline tests check that only the two prod pipeline jobs have it. Sending one needs a failing prod run, and crew checks never run prod. | `live_check.sh validate prod`, `tests/test_bundle_config.py` |
+| Do job failure emails work? | **Yes.** Prod run 942907632755979 of `openfda_daily`, on 2026-12-26, was given `start_date` 2026-09-27 and `end_date` 2026-09-26. `land_api` rejected the dates ("start_date 2026-09-27 is after end_date 2026-09-26") before any API call or write, and failed on its first attempt and both retries. The downstream tasks were `UPSTREAM_FAILED`, and the `on_failure` email reached the deployer's inbox; Larry confirmed it. The prod target sets `email_notifications.on_failure`, and offline tests check that only the two prod pipeline jobs have it. | prod run 942907632755979, `tests/test_bundle_config.py` |
 
 ## Catalog decision
 
@@ -122,3 +122,15 @@ Measured with `scripts/live_check.sh` under prefix `crew_t3_`.
    run through `run_entry` in the same file.
 3. **`CREATE CATALOG` is refused** (above), so prod is `workspace` plus `openfda_`.
 4. **The sync rule** needed the gitignore-style form shown under "Workspace facts".
+5. **The bulk download host answers HTTP 429.** The first full prod backfill of 2026 Q3,
+   on 2026-12-26, stopped on a 429 from `download.open.fda.gov` with 27 of the 36 parts
+   landed. A rerun about an hour later (run 560286439935670) skipped those 27 as already
+   landed and landed the other 9 with no 429. `pipeline.ingest.is_retryable` accepts
+   only 5xx errors, so the 429 was never retried. `fetch_zip` in `lakehouse/bulk.py` now has its own retry. It makes 4
+   attempts in all and retries a 429 as well as whatever `is_retryable` accepts. After a
+   429 it waits for the `Retry-After` header when that is a whole number of seconds,
+   capped at 300, and for 60 seconds when the header is missing or is a date. After any
+   other retryable error it backs off exponentially, as before. A 404 is still not
+   retried. Four attempts with these waits cover a few minutes of limiting, not an hour,
+   so a backfill that is still limited fails and is rerun, and the rerun skips the
+   parts already landed.
