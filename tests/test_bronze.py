@@ -2,6 +2,8 @@
 from pathlib import Path
 
 from pyspark.errors import PySparkException
+from pyspark.sql import functions as F
+from pyspark.sql.types import ArrayType, StructType
 
 from lakehouse import bronze
 from lakehouse.config import Names
@@ -38,6 +40,67 @@ def test_schema_hints_cover_silver_fields():
         "patient",
     ]:
         assert field in bronze.SCHEMA_HINTS
+
+
+def _hint_schema():
+    return StructType.fromDDL(bronze.SCHEMA_HINTS)
+
+
+def test_schema_hints_pin_patient_as_a_struct_of_arrays():
+    # Auto Loader with inferColumnTypes off reads a nested object as one JSON string, so
+    # silver would have nothing to explode. Pinning patient as a struct is what gives
+    # silver patient.drug and patient.reaction as arrays of structs.
+    patient = _hint_schema()["patient"].dataType
+    assert isinstance(patient["drug"].dataType, ArrayType)
+    assert isinstance(patient["reaction"].dataType, ArrayType)
+    drug = patient["drug"].dataType.elementType
+    reaction = patient["reaction"].dataType.elementType
+    for name in ["medicinalproduct", "drugcharacterization", "drugindication", "activesubstance"]:
+        assert name in drug.fieldNames()
+    for name in ["reactionmeddrapt", "reactionoutcome"]:
+        assert name in reaction.fieldNames()
+    assert "activesubstancename" in drug["activesubstance"].dataType.fieldNames()
+    for name in ["patientonsetage", "patientsex"]:
+        assert name in patient.fieldNames()
+
+
+def test_schema_hints_name_every_field_of_the_sample_report(spark):
+    # A field the hints do not name goes to _rescued_data. That is right for a field
+    # openFDA adds later, but ordinary reports should leave _rescued_data empty.
+    inferred = spark.read.json(str(FIXTURES / "api_sample_2026-09-26.jsonl")).schema
+    pinned = _hint_schema()
+
+    def names(schema, path):
+        return set(_dig(schema, path).fieldNames())
+
+    def _dig(schema, path):
+        for step in path:
+            schema = schema[step].dataType
+            if isinstance(schema, ArrayType):
+                schema = schema.elementType
+        return schema
+
+    for path in [["patient"], ["patient", "drug"], ["patient", "drug", "activesubstance"], ["patient", "reaction"]]:
+        assert names(inferred, path) <= names(pinned, path), path
+
+
+def test_schema_hints_read_the_same_drugs_and_reactions_as_plain_inference(spark):
+    sample = str(FIXTURES / "api_sample_2026-09-26.jsonl")
+
+    def children(df):
+        drugs = df.select("safetyreportid", F.explode("patient.drug").alias("d")).select(
+            "safetyreportid", "d.medicinalproduct", "d.activesubstance.activesubstancename"
+        )
+        reactions = df.select("safetyreportid", F.explode("patient.reaction").alias("r")).select(
+            "safetyreportid", "r.reactionmeddrapt", "r.reactionoutcome"
+        )
+        return sorted(map(tuple, drugs.collect())), sorted(map(tuple, reactions.collect()))
+
+    plain = children(spark.read.json(sample))
+    pinned = children(spark.read.schema(_hint_schema()).json(sample))
+
+    assert pinned == plain
+    assert len(plain[0]) > 50  # the comparison is not an empty one
 
 
 def test_extra_field_fixture_has_two_reports_with_an_unknown_drug_field(spark):

@@ -12,21 +12,51 @@ from pyspark.sql import functions as F
 
 from lakehouse.config import Names
 
-# Every field silver reads. With inferColumnTypes off they are all strings anyway; the
-# hints make sure the fields exist in the schema even when the few files sampled for
-# schema inference happen to lack them.
-_REPORT_HINTS = (
-    "safetyreportid STRING, safetyreportversion STRING, receivedate STRING, "
-    "receiptdate STRING, serious STRING, seriousnessdeath STRING, "
-    "seriousnesshospitalization STRING, primarysourcecountry STRING"
+def _strings(names: str) -> str:
+    """'a b c' as 'a: STRING, b: STRING, c: STRING', a struct's fields written short."""
+    return ", ".join(f"{name}: STRING" for name in names.split())
+
+
+# With inferColumnTypes off, Auto Loader reads every nested object as one JSON string,
+# so silver would have no patient.drug or patient.reaction to explode. These hints pin
+# `patient` as a real struct of arrays of structs; every leaf stays a string. They list
+# every field the openFDA sample reports carry, so an ordinary report leaves
+# _rescued_data empty, and a field openFDA adds later (or a typo'd one) lands there as
+# JSON text instead of failing the stream. Fields silver reads: patientonsetage,
+# patientsex, the drug fields medicinalproduct, drugcharacterization, drugindication and
+# activesubstance.activesubstancename, and reactionmeddrapt, reactionoutcome.
+_OPENFDA_BLOCK = (
+    "STRUCT<application_number: ARRAY<STRING>, brand_name: ARRAY<STRING>, "
+    "generic_name: ARRAY<STRING>, manufacturer_name: ARRAY<STRING>, nui: ARRAY<STRING>, "
+    "package_ndc: ARRAY<STRING>, pharm_class_cs: ARRAY<STRING>, pharm_class_epc: ARRAY<STRING>, "
+    "pharm_class_moa: ARRAY<STRING>, pharm_class_pe: ARRAY<STRING>, product_ndc: ARRAY<STRING>, "
+    "product_type: ARRAY<STRING>, route: ARRAY<STRING>, rxcui: ARRAY<STRING>, "
+    "spl_id: ARRAY<STRING>, spl_set_id: ARRAY<STRING>, substance_name: ARRAY<STRING>, "
+    "unii: ARRAY<STRING>>"
 )
-_PATIENT_HINTS = "patient.patientonsetage STRING, patient.patientsex STRING"
+_DRUG_FIELDS = _strings(
+    "actiondrug drugadditional drugadministrationroute drugauthorizationnumb drugbatchnumb "
+    "drugcharacterization drugdosageform drugdosagetext drugenddate drugenddateformat "
+    "drugindication drugintervaldosagedefinition drugintervaldosageunitnumb "
+    "drugrecurreadministration drugseparatedosagenumb drugstartdate drugstartdateformat "
+    "drugstructuredosagenumb drugstructuredosageunit drugtreatmentduration "
+    "drugtreatmentdurationunit medicinalproduct"
+)
 _DRUG_TYPE = (
-    "STRUCT<medicinalproduct: STRING, drugcharacterization: STRING, drugindication: STRING, "
-    "activesubstance: STRUCT<activesubstancename: STRING>>"
+    f"STRUCT<{_DRUG_FIELDS}, activesubstance: STRUCT<activesubstancename: STRING>, "
+    f"openfda: {_OPENFDA_BLOCK}>"
 )
-_REACTION_TYPE = "STRUCT<reactionmeddrapt: STRING, reactionoutcome: STRING>"
-SCHEMA_HINTS = _REPORT_HINTS  # EXPERIMENT: patient hints removed to see the inferred schema
+_REACTION_TYPE = f"STRUCT<{_strings('reactionmeddrapt reactionmeddraversionpt reactionoutcome')}>"
+_PATIENT_FIELDS = _strings("patientagegroup patientonsetage patientonsetageunit patientsex patientweight")
+_PATIENT_TYPE = (
+    f"STRUCT<{_PATIENT_FIELDS}, drug: ARRAY<{_DRUG_TYPE}>, reaction: ARRAY<{_REACTION_TYPE}>, "
+    f"summary: STRUCT<narrativeincludeclinical: STRING>>"
+)
+_REPORT_FIELDS = _strings(
+    "safetyreportid safetyreportversion receivedate receiptdate serious seriousnessdeath "
+    "seriousnesshospitalization primarysourcecountry"
+)
+SCHEMA_HINTS = f"{_REPORT_FIELDS}, patient {_PATIENT_TYPE}"
 
 
 def add_lineage(df: DataFrame) -> DataFrame:
