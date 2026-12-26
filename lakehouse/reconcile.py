@@ -7,6 +7,7 @@ Runs on the Beelink, because only there can it reach the SQL Server container. I
 reads: SQL Server through pyodbc, Databricks through lakehouse.dbsql. The SQL Server
 password comes from airflow/.env at run time and is never printed.
 """
+import subprocess
 from datetime import date
 from typing import NamedTuple
 
@@ -43,3 +44,52 @@ def compare(sql: dict[date, Counts], dbx: dict[date, Counts]) -> Report:
         only_sql=sorted(sql.keys() - dbx.keys()),
         only_dbx=sorted(dbx.keys() - sql.keys()),
     )
+
+
+def to_markdown(report: Report) -> str:
+    """The shared days as a Markdown table, for the README."""
+    header = (
+        "| date | reports (SQL Server) | reports (Databricks) | drugs (SQL Server) "
+        "| drugs (Databricks) | reactions (SQL Server) | reactions (Databricks) | match |"
+    )
+    lines = [header, "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for day, sql_counts, dbx_counts in report.shared:
+        match = "yes" if sql_counts == dbx_counts else "no"
+        lines.append(
+            f"| {day.isoformat()} | {sql_counts.reports} | {dbx_counts.reports} "
+            f"| {sql_counts.drugs} | {dbx_counts.drugs} "
+            f"| {sql_counts.reactions} | {dbx_counts.reactions} | {match} |"
+        )
+    return "\n".join(lines)
+
+
+def read_env_value(path: str, key: str) -> str:
+    """Read one KEY=value line from an env file and return the value.
+
+    Only the value is returned and nothing is printed. A missing key raises KeyError that
+    names the key, never the file's text, because the file holds secrets.
+    """
+    with open(path) as env_file:
+        for line in env_file:
+            name, separator, value = line.rstrip("\n").partition("=")
+            if separator and name.strip() == key:
+                return value
+    raise KeyError(key)
+
+
+def find_sqlserver_host(container: str = "openfda-airflow-sqlserver-1") -> str:
+    """The container's address on its Docker network, from docker inspect.
+
+    The SQL Server port is not published on the host, so the Beelink reaches it by the
+    container's own address.
+    """
+    result = subprocess.run(
+        ["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", container],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    addresses = result.stdout.split()
+    if not addresses:
+        raise RuntimeError(f"container {container} has no network address (is it running?)")
+    return addresses[0]
