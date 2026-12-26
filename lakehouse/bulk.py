@@ -49,7 +49,8 @@ def is_retryable_download(exception: BaseException) -> bool:
     """Retry what pipeline.ingest retries, and also HTTP 429 (too many requests).
 
     The bulk download host answers 429 when parts are fetched back to back, and
-    is_retryable only accepts 5xx, so without this a 429 would stop the backfill.
+    Among HTTP status errors is_retryable accepts only 5xx, so without this a 429
+    would stop the backfill.
     """
     if is_retryable(exception):
         return True
@@ -70,10 +71,17 @@ def rate_limit_wait(exception: BaseException) -> float | None:
         return None
     if exception.response.status_code != 429:
         return None
-    header = exception.response.headers.get("Retry-After", "")
-    if header.strip().isdigit():
-        return min(int(header), RETRY_AFTER_CAP_SECONDS)
-    return RATE_LIMIT_DEFAULT_SECONDS
+    header = exception.response.headers.get("Retry-After", "").strip()
+    # Only the ASCII digits 0 to 9: str.isdigit() also accepts characters such as "²"
+    # that int() cannot read.
+    if not header or not all(character in "0123456789" for character in header):
+        return RATE_LIMIT_DEFAULT_SECONDS
+    # int() refuses strings of more than 4300 digits, so a number with more digits than
+    # the cap (after leading zeros) is over the cap without converting it.
+    digits = header.lstrip("0") or "0"
+    if len(digits) > len(str(RETRY_AFTER_CAP_SECONDS)):
+        return RETRY_AFTER_CAP_SECONDS
+    return min(int(digits), RETRY_AFTER_CAP_SECONDS)
 
 
 _exponential_wait = wait_exponential(multiplier=1, min=2, max=30)

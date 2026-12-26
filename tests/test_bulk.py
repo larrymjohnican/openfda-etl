@@ -203,6 +203,18 @@ def test_fetch_zip_retries_a_server_error(monkeypatch):
     assert bulk.fetch_zip("https://download.open.fda.gov/x.zip") == b"ok"
 
 
+def test_fetch_zip_backs_off_exponentially_after_a_server_error(monkeypatch):
+    # Not the 60 seconds a 429 gets: a 5xx waits 2, 2, 4 like retry_like_ingest.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(503),
+        FakeResponse(503),
+        FakeResponse(503),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip("https://download.open.fda.gov/x.zip") == b"ok"
+    assert waits == [2, 2, 4]
+
+
 ZIP_URL = "https://download.open.fda.gov/x.zip"
 
 
@@ -259,6 +271,26 @@ def test_fetch_zip_gives_up_after_four_attempts(monkeypatch):
         bulk.fetch_zip(ZIP_URL)
     assert len(requested) == 4
     assert waits == [5, 5, 5]
+
+
+def test_fetch_zip_429_with_a_digit_that_is_not_a_number_waits_a_minute(monkeypatch):
+    # "²" passes str.isdigit() but int() cannot parse it.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "²"}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [60]
+
+
+def test_fetch_zip_caps_a_retry_after_with_thousands_of_digits(monkeypatch):
+    # int() refuses a string of more than 4300 digits, so the cap must not rely on it.
+    _, waits = serve(monkeypatch, [
+        FakeResponse(429, headers={"Retry-After": "9" * 4301}),
+        FakeResponse(content=b"ok"),
+    ])
+    assert bulk.fetch_zip(ZIP_URL) == b"ok"
+    assert waits == [300]
 
 
 def test_fetch_zip_does_not_retry_a_404(monkeypatch):
