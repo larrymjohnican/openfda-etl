@@ -32,3 +32,41 @@ jobs:
 
       - name: Pytest
         run: python -m pytest -v
+
+  # Pull requests only: prove the bundle still validates against prod before it can merge.
+  # --strict turns warnings into failures. Validate deploys nothing.
+  bundle-validate:
+    name: bundle validate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@v1.33.0
+
+      - name: Validate the bundle
+        run: databricks bundle validate --strict -t prod
+
+  # Merges to master only, and only after the tests pass. Deploys queue one after
+  # another (cancel-in-progress is false) so a deploy is never killed halfway.
+  deploy:
+    name: deploy to Databricks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency:
+      group: databricks-prod
+      cancel-in-progress: false
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: databricks/setup-cli@v1.33.0
+
+      - name: Deploy the bundle to prod
+        run: databricks bundle deploy -t prod
