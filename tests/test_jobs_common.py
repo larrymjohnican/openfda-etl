@@ -1,8 +1,17 @@
 """Job entry scripts get their parameters as --name=value strings from Databricks."""
+import logging
+import os
+
 import pytest
 
 from lakehouse.config import Names
-from lakehouse.jobs.common import exit_if_failed, names_from_args, parse_job_args
+from lakehouse.jobs import common
+from lakehouse.jobs.common import (
+    exit_if_failed,
+    load_api_key,
+    names_from_args,
+    parse_job_args,
+)
 
 OPTIONS = [
     "catalog",
@@ -51,3 +60,61 @@ def test_failure_exits_with_the_code():
     with pytest.raises(SystemExit) as raised:
         exit_if_failed(1)
     assert raised.value.code == 1
+
+
+# ---- load_api_key: the secret is optional, and never printed -----------------------
+
+
+class FakeDbutils:
+    """Just enough of dbutils: secrets.get returns a value or raises, as Databricks does."""
+
+    def __init__(self, value=None, error=None):
+        self._value = value
+        self._error = error
+        self.secrets = self
+
+    def get(self, scope, key):
+        assert (scope, key) == ("openfda", "api_key")
+        if self._error:
+            raise self._error
+        return self._value
+
+
+@pytest.fixture
+def clean_key_state(monkeypatch):
+    monkeypatch.setattr(common, "_api_key", "")
+    monkeypatch.delenv("OPENFDA_API_KEY", raising=False)
+    yield
+    for handler in logging.getLogger().handlers:
+        for log_filter in [f for f in handler.filters if isinstance(f, common.RedactingFilter)]:
+            handler.removeFilter(log_filter)
+
+
+def test_api_key_present_is_loaded(clean_key_state):
+    assert load_api_key(FakeDbutils("SECRET_VALUE")) is True
+    assert os.environ["OPENFDA_API_KEY"] == "SECRET_VALUE"
+
+
+def test_api_key_missing_runs_keyless(clean_key_state):
+    fake = FakeDbutils(error=RuntimeError("Secret does not exist with scope: openfda"))
+    assert load_api_key(fake) is False
+    assert "OPENFDA_API_KEY" not in os.environ
+
+
+def test_api_key_empty_runs_keyless(clean_key_state):
+    assert load_api_key(FakeDbutils("")) is False
+    assert "OPENFDA_API_KEY" not in os.environ
+
+
+@pytest.mark.parametrize("secret", ["missing", "empty"])
+def test_no_secret_drops_a_key_that_was_already_in_the_environment(
+    clean_key_state, monkeypatch, secret
+):
+    # pipeline.ingest runs load_dotenv() on import, so a .env file or the cluster
+    # environment can already hold a key. "Keyless" must mean no key is sent at all.
+    monkeypatch.setenv("OPENFDA_API_KEY", "INHERITED_KEY")
+    fake = FakeDbutils(error=RuntimeError("no secret")) if secret == "missing" else FakeDbutils("")
+
+    assert load_api_key(fake) is False
+
+    assert "OPENFDA_API_KEY" not in os.environ
