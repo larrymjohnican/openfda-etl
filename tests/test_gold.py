@@ -1,7 +1,7 @@
 """Gold transforms: weekly trends first, then the drug tables."""
-from datetime import date
+from datetime import date, timedelta
 
-from gold_frames import Q3_END, Q3_START, make_events
+from gold_frames import Q3_END, Q3_START, make_drugs, make_events, make_reactions
 
 from lakehouse import gold
 
@@ -74,3 +74,87 @@ def test_weekly_serious_share_is_serious_over_reports(spark):
     week = next(r for r in rows if r.week_start == date(2026, 7, 6))
     assert (week.reports, week.serious_reports) == (4, 2)
     assert week.serious_share == 0.5
+
+
+def day(n):
+    """A date inside the Q3 window, n days after July 1."""
+    return date(2026, 7, 1) + timedelta(days=n)
+
+
+def drug_reaction_rows(spark, event_rows, drug_rows, reaction_rows, start=Q3_START, end=Q3_END):
+    events = make_events(spark, event_rows)
+    drugs = make_drugs(spark, drug_rows)
+    reactions = make_reactions(spark, reaction_rows)
+    result = gold.drug_reaction_counts(events, drugs, reactions, start, end)
+    return {(r.drug_name, r.reaction): r.report_count for r in result.collect()}, result
+
+
+def test_drug_names_are_normalized(spark):
+    events = [(f"r{i}", day(i), "2", None, None) for i in range(3)]
+    drugs = [
+        ("r0", 0, "ignored", " aspirin ", "1"),
+        ("r1", 0, "ignored", "ASPIRIN", "1"),
+        ("r2", 0, "Aspirin", None, "1"),
+    ]
+    reactions = [(f"r{i}", 0, "Nausea") for i in range(3)]
+    counts, result = drug_reaction_rows(spark, events, drugs, reactions)
+    assert counts == {("ASPIRIN", "NAUSEA"): 3}
+    assert result.columns == ["drug_name", "reaction", "report_count"]
+
+
+def test_only_suspect_drugs_counted(spark):
+    events = [(f"r{i}", day(i), "2", None, None) for i in range(3)]
+    drugs = [
+        ("r0", 0, None, "SUSPECT", "1"),
+        ("r1", 0, None, "CONCOMITANT", "2"),
+        ("r2", 0, None, "INTERACTING", "3"),
+    ]
+    reactions = [(f"r{i}", 0, "Rash") for i in range(3)]
+    counts, _ = drug_reaction_rows(spark, events, drugs, reactions)
+    assert counts == {("SUSPECT", "RASH"): 1}
+
+
+def test_report_counts_are_distinct_reports(spark):
+    # One report lists the drug twice and the reaction twice: it still counts once.
+    events = [("r0", day(0), "2", None, None)]
+    drugs = [("r0", 0, None, "Aspirin", "1"), ("r0", 1, None, " aspirin", "1")]
+    reactions = [("r0", 0, "Nausea"), ("r0", 1, "nausea ")]
+    counts, _ = drug_reaction_rows(spark, events, drugs, reactions)
+    assert counts == {("ASPIRIN", "NAUSEA"): 1}
+
+
+def test_drug_reaction_counts_respect_the_window(spark):
+    events = [("in", day(0), "2", None, None), ("out", date(2026, 10, 1), "2", None, None)]
+    drugs = [("in", 0, None, "A", "1"), ("out", 0, None, "A", "1")]
+    reactions = [("in", 0, "Rash"), ("out", 0, "Rash")]
+    counts, _ = drug_reaction_rows(spark, events, drugs, reactions)
+    assert counts == {("A", "RASH"): 1}
+
+
+def test_serious_outcomes_min_reports_and_rates(spark):
+    # BIG has 100 reports (40 serious, 10 deaths, 20 hospitalizations); SMALL has 99.
+    event_rows, drug_rows = [], []
+    for i in range(100):
+        serious = "1" if i < 40 else "2"
+        death = "1" if i < 10 else None
+        hosp = "1" if i < 20 else None
+        event_rows.append((f"big{i}", day(i % 90), serious, death, hosp))
+        drug_rows.append((f"big{i}", 0, None, "big", "1"))
+    for i in range(99):
+        event_rows.append((f"small{i}", day(i % 90), "1", None, None))
+        drug_rows.append((f"small{i}", 0, None, "small", "1"))
+    events = make_events(spark, event_rows)
+    drugs = make_drugs(spark, drug_rows)
+
+    result = gold.serious_outcomes_by_drug(events, drugs, Q3_START, Q3_END, 100)
+    rows = result.collect()
+
+    assert result.columns == [
+        "drug_name", "reports", "serious_reports", "death_reports",
+        "hospitalization_reports", "serious_rate", "death_rate", "hospitalization_rate",
+    ]  # fmt: skip
+    assert len(rows) == 1
+    big = rows[0]
+    assert big.drug_name == "BIG"
+    assert (big.reports, big.serious_reports, big.death_reports, big.hospitalization_reports) == (100, 40, 10, 20)
+    assert (big.serious_rate, big.death_rate, big.hospitalization_rate) == (0.4, 0.1, 0.2)

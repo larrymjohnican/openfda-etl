@@ -8,7 +8,7 @@ ends included (spec 6.6).
 """
 from datetime import date, timedelta
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
 WEEKLY_SCHEMA = (
@@ -97,4 +97,87 @@ def weekly_trends(events: DataFrame, start: date, end: date) -> DataFrame:
         serious.cast("long").alias("serious_reports"),
         # ANSI mode makes x / 0 an error, so only divide when there are reports.
         F.when(reports > 0, serious / reports).alias("serious_share"),
+    )
+
+
+def drug_name(col_substance: Column, col_product: Column) -> Column:
+    """Normalized drug name: active substance, else product name, trimmed, upper case.
+
+    Case and stray spaces differ between reports for the same drug, so without
+    this one drug would be split over several gold rows.
+    """
+    return F.upper(F.trim(F.coalesce(col_substance, col_product)))
+
+
+def suspect_drug_reports(events: DataFrame, drugs: DataFrame, start: date, end: date) -> DataFrame:
+    """One row per (report, drug_name) for suspect drugs on reports in the window.
+
+    Suspect means drugcharacterization = '1'. A report that lists the same drug
+    twice gives one row, so later counts are counts of reports.
+    """
+    suspects = (
+        drugs.where(F.col("drugcharacterization") == "1")
+        .select("safetyreportid", drug_name(F.col("activesubstancename"), F.col("medicinalproduct")).alias("drug_name"))
+        .where(F.col("drug_name").isNotNull() & (F.col("drug_name") != ""))
+        .distinct()
+    )
+    in_window = events_in_window(events, start, end)
+    return suspects.join(in_window, "safetyreportid", "inner")
+
+
+def drug_reaction_counts(
+    events: DataFrame, drugs: DataFrame, reactions: DataFrame, start: date, end: date
+) -> DataFrame:
+    """Distinct reports per (suspect drug, reaction) in the window.
+
+    This counts a drug and a reaction appearing on the same report. It does not
+    say the drug caused the reaction.
+    """
+    reaction_names = (
+        reactions.select("safetyreportid", F.upper(F.trim(F.col("reactionmeddrapt"))).alias("reaction"))
+        .where(F.col("reaction").isNotNull() & (F.col("reaction") != ""))
+        .distinct()
+    )
+    return (
+        suspect_drug_reports(events, drugs, start, end)
+        .select("safetyreportid", "drug_name")
+        .join(reaction_names, "safetyreportid", "inner")
+        .groupBy("drug_name", "reaction")
+        .agg(F.countDistinct("safetyreportid").alias("report_count"))
+    )
+
+
+def serious_outcomes_by_drug(
+    events: DataFrame, drugs: DataFrame, start: date, end: date, min_reports: int
+) -> DataFrame:
+    """Serious, death and hospitalization counts and rates per suspect drug.
+
+    Drugs with fewer than min_reports reports are left out: a rate over a
+    handful of reports means nothing.
+    """
+
+    def count_where(condition: Column) -> Column:
+        return F.countDistinct(F.when(condition, F.col("safetyreportid")))
+
+    totals = (
+        suspect_drug_reports(events, drugs, start, end)
+        .groupBy("drug_name")
+        .agg(
+            F.countDistinct("safetyreportid").alias("reports"),
+            count_where(F.col("serious") == "1").alias("serious_reports"),
+            count_where(F.col("seriousnessdeath") == "1").alias("death_reports"),
+            count_where(F.col("seriousnesshospitalization") == "1").alias("hospitalization_reports"),
+        )
+        .where(F.col("reports") >= min_reports)
+    )
+    # reports is at least 1 for every row here, so the divisions are safe under ANSI.
+    return totals.select(
+        "drug_name",
+        "reports",
+        "serious_reports",
+        "death_reports",
+        "hospitalization_reports",
+        (F.col("serious_reports") / F.col("reports")).alias("serious_rate"),
+        (F.col("death_reports") / F.col("reports")).alias("death_rate"),
+        (F.col("hospitalization_reports") / F.col("reports")).alias("hospitalization_rate"),
     )
