@@ -1,0 +1,19 @@
+{"safetyreportversion":"1","receivedate":"20260926","receiptdate":"20260926","companynumb":"missing-id-null","serious":"1","primarysourcecountry":"US"}
+{"safetyreportversion":"1","safetyreportid":"","receivedate":"20260926","receiptdate":"20260926","companynumb":"missing-id-empty"}
+{"safetyreportversion":"1","receivedate":"abcdefgh","receiptdate":"20260926","companynumb":"missing-id-and-bad-date"}
+{"safetyreportversion":"1","safetyreportid":"bad-month","receivedate":"20261340","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-dashes","receivedate":"2026-09-26","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-short","receivedate":"2026092","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-letters","receivedate":"abcdefgh","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-fullwidth","receivedate":"２０２６０９２６","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-null","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-feb-31","receivedate":"20260231","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"bad-year-zero","receivedate":"00000101","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"dup-1","receivedate":"20260926","receiptdate":"20260926","companynumb":"dup-older"}
+{"safetyreportversion":"1","safetyreportid":"dup-1","receivedate":"20260926","receiptdate":"20261001","companynumb":"dup-newer"}
+{"safetyreportversion":"1","safetyreportid":"update-1","receivedate":"20260926","receiptdate":"20260926","companynumb":"A-copy"}
+{"safetyreportversion":"2","safetyreportid":"update-1","receivedate":"20260926","receiptdate":"20260926","companynumb":"B-copy"}
+{"safetyreportversion":"1","safetyreportid":"no-patient","receivedate":"20260926","receiptdate":"20260926"}
+{"safetyreportversion":"1","safetyreportid":"drug-null","receivedate":"20260926","receiptdate":"20260926","patient":{"patientsex":"1","drug":null,"reaction":null}}
+{"safetyreportversion":"1","safetyreportid":"drug-empty","receivedate":"20260926","receiptdate":"20260926","patient":{"patientsex":"2","drug":[],"reaction":[]}}
+{"safetyreportversion":"1","safetyreportid":"two-drugs","receivedate":"20260926","receiptdate":"20260926","serious":"1","seriousnessdeath":"2","seriousnesshospitalization":"1","primarysourcecountry":"US","patient":{"patientonsetage":"57","patientsex":"1","drug":[{"drugcharacterization":"1","medicinalproduct":"ASPIRIN","drugindication":"PAIN","activesubstance":{"activesubstancename":"ASPIRIN"}},{"drugcharacterization":"2","medicinalproduct":"MYSTERY PILL"}],"reaction":[{"reactionmeddrapt":"Nausea","reactionoutcome":"1"},{"reactionmeddrapt":"Headache","reactionoutcome":"6"}]}}
