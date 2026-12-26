@@ -104,8 +104,8 @@ Measured with `scripts/live_check.sh` under prefix `crew_t3_`.
 3. **The schema sample limit cannot be set on serverless.** `cloudFiles.schemaInference.
    sampleSize.numFiles` is not a reader option (`CF_UNKNOWN_OPTION_KEYS_ERROR`), and the Spark
    setting `spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles` is refused with
-   `CONFIG_NOT_AVAILABLE`. Bronze tries the setting, prints one line when it is refused, and
-   goes on with Auto Loader's default sample.
+   `CONFIG_NOT_AVAILABLE`. Bronze does not try to limit the sample. The first inference stays
+   small because operational step O1 lands bulk part 18 alone before anything else.
 4. **A rerun proof run** (`scripts/check_bronze_rerun.sh`) took about 3.5 minutes, most of it
    the six-task `openfda_daily` job.
 

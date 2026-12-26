@@ -1,7 +1,6 @@
 """Bronze helpers: lineage columns, the per-file replace condition, schema hints."""
 from pathlib import Path
 
-from pyspark.errors import PySparkException
 from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, StructType
 
@@ -127,23 +126,6 @@ def test_extra_field_fixture_has_two_reports_with_an_unknown_drug_field(spark):
     assert extra.select("safetyreportid", "receivedate", "patient.reaction").count() == 2
 
 
-def test_schema_sampling_limit_refused_by_serverless_does_not_fail_bronze(capsys):
-    # Serverless answers CONFIG_NOT_AVAILABLE for this setting. Bronze must go on with
-    # Auto Loader's default sample and say so, not fail the task.
-    class RefusingConf:
-        def set(self, key, value):
-            raise PySparkException("[CONFIG_NOT_AVAILABLE] Not available.\n\tat java.lang.Thread.run")
-
-    class RefusingSpark:
-        conf = RefusingConf()
-
-    assert bronze.limit_schema_sampling(RefusingSpark()) is False
-    output = capsys.readouterr().out
-    assert "default" in output
-    assert "CONFIG_NOT_AVAILABLE" in output
-    assert "java.lang" not in output  # one line, not the JVM stack trace
-
-
 def test_nothing_landed_returns_without_starting_a_stream(capsys):
     # The /Volumes path does not exist on this machine, so nothing has "landed".
     # spark=None proves the function never touches Spark in that case.
@@ -177,12 +159,55 @@ def test_reader_options_match_the_design():
     assert options["cloudFiles.schemaLocation"].startswith(names.checkpoints_dir)
 
 
-def test_schema_inference_samples_at_most_five_files(spark):
-    # Auto Loader reads this limit from a Spark setting, not from a reader option
-    # (as an option it is rejected: CF_UNKNOWN_OPTION_KEYS_ERROR).
-    bronze.limit_schema_sampling(spark)
+class RecordingWrite:
+    """Stands in for DataFrame.write: remembers how it was called. Local Spark has no
+    Delta, and replaceWhere only exists there, so the write itself cannot run here."""
 
-    assert spark.conf.get("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles") == "5"
+    def __init__(self):
+        self.calls = []
+
+    def format(self, name):
+        self.calls.append(("format", name))
+        return self
+
+    def mode(self, name):
+        self.calls.append(("mode", name))
+        return self
+
+    def option(self, key, value):
+        self.calls.append(("option", key, value))
+        return self
+
+    def saveAsTable(self, table):
+        self.calls.append(("saveAsTable", table))
+
+
+class BatchWithRecordedWrite:
+    """A real Spark DataFrame whose select/distinct/collect run for real; only .write is recorded."""
+
+    def __init__(self, df):
+        self.df = df
+        self.write = RecordingWrite()
+
+    def select(self, *args):
+        return self.df.select(*args)
+
+
+def test_batch_writer_replaces_exactly_the_files_in_the_batch(spark):
+    # Two files in one batch, one of them with two rows. The writer must replace the rows
+    # of those two files and nothing else, so another file's rows are never deleted.
+    rows = [("/v/api/b.jsonl.gz", 1), ("/v/api/a.jsonl.gz", 2), ("/v/api/b.jsonl.gz", 3)]
+    batch = BatchWithRecordedWrite(spark.createDataFrame(rows, "_source_file string, n int"))
+    names = Names("workspace", "crew_t3_")
+
+    bronze.make_batch_writer(names)(batch, 7)
+
+    assert batch.write.calls == [
+        ("format", "delta"),
+        ("mode", "overwrite"),
+        ("option", "replaceWhere", "_source_file IN ('/v/api/a.jsonl.gz', '/v/api/b.jsonl.gz')"),
+        ("saveAsTable", "workspace.crew_t3_bronze.drug_events"),
+    ]
 
 
 def test_empty_batch_writes_nothing(spark):

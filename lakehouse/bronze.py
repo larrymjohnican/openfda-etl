@@ -6,7 +6,6 @@ so a re-landed file never leaves duplicates behind.
 """
 from pathlib import Path
 
-from pyspark.errors import PySparkException
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
@@ -106,22 +105,6 @@ def reader_options(names: Names) -> dict[str, str]:
     }
 
 
-def limit_schema_sampling(spark) -> bool:
-    """Ask Auto Loader to infer the schema from at most five files; True if it was set.
-
-    Auto Loader takes this limit from a Spark setting; as a reader option it is rejected
-    as unknown. Serverless answers CONFIG_NOT_AVAILABLE for the setting, and a refused
-    limit must not fail bronze, so then bronze goes on with Auto Loader's default sample.
-    """
-    try:
-        spark.conf.set("spark.databricks.cloudFiles.schemaInference.sampleSize.numFiles", "5")
-    except PySparkException as error:
-        reason = str(error).splitlines()[0]  # the first line only, not the JVM stack trace
-        print(f"bronze: schema sample limit not available here, using the default sample ({reason})")
-        return False
-    return True
-
-
 def _checkpoint_dir(names: Names) -> str:
     return f"{names.checkpoints_dir}/bronze"
 
@@ -136,7 +119,8 @@ def make_batch_writer(names: Names):
     table = names.table("bronze", "drug_events")
 
     def write_batch(batch_df: DataFrame, batch_id: int) -> None:
-        files = [row[0] for row in batch_df.select("_source_file").distinct().collect()]
+        # Sorted so the condition is the same every time the batch is processed.
+        files = sorted(row[0] for row in batch_df.select("_source_file").distinct().collect())
         if not files:
             return  # an empty batch has nothing to replace, and "IN ()" is invalid SQL
         (
@@ -158,7 +142,6 @@ def run_bronze(spark, names: Names) -> None:
     if not has_landed_files(names.incoming_dir):
         print("bronze: nothing landed yet, nothing to load")
         return
-    limit_schema_sampling(spark)
     stream = (
         spark.readStream.format("cloudFiles")
         .options(**reader_options(names))
