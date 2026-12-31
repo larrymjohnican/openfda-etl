@@ -75,8 +75,32 @@ def test_deploy_uses_the_pinned_cli_and_deploys_prod():
 
 
 def test_deploy_checks_out_the_code():
-    assert "actions/checkout@v4" in uses_steps(JOBS["deploy"])
-    assert "actions/checkout@v4" in uses_steps(JOBS["bundle-validate"])
+    assert "actions/checkout@v5" in uses_steps(JOBS["deploy"])
+    assert "actions/checkout@v5" in uses_steps(JOBS["bundle-validate"])
+
+
+# GitHub is retiring Node.js 20 on its runners. These are the first versions of each
+# action that run on Node.js 24; anything older only works while GitHub forces it.
+NODE24_ACTIONS = {
+    "actions/checkout": "v5",
+    "actions/setup-java": "v5",
+    "actions/setup-python": "v6",
+}
+
+
+def test_github_actions_are_on_their_node24_versions():
+    for name, job in JOBS.items():
+        for uses in uses_steps(job):
+            action, _, version = uses.partition("@")
+            if action in NODE24_ACTIONS:
+                assert version == NODE24_ACTIONS[action], f"{name}: {uses}"
+
+
+def test_the_test_job_sets_up_java_and_python_on_node24_versions():
+    steps = uses_steps(JOBS["test"])
+    assert "actions/checkout@v5" in steps
+    assert "actions/setup-java@v5" in steps
+    assert "actions/setup-python@v6" in steps
 
 
 # ---- credentials ----------------------------------------------------------------
